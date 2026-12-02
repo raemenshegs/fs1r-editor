@@ -1,0 +1,13 @@
+FS1R Editor
+
+Portions derived from Edisyn (https://github.com/eclab/edisyn) by Sean Luke,
+licensed under the Apache License 2.0:
+  - web/js/freqtable.js  (FS1R fixed-frequency table, itself derived with permission from K_Take's FS1R Editor)
+  - web/js/initvoice.js  (blank FS1R voice data)
+Edisyn's FS1R SysEx implementation was also used to cross-check parameter packing.
+
+The algorithm topologies (web/js/algorithms.js) were transcribed from the FS1R algorithm chart.
+The parameter map (web/js/params.js) follows the Yamaha FS1R Data List (MIDI Data Tables).
+The sound-design notes (web/knowledge/) are original summaries; they draw on Chowning & Bristow,
+"FM Theory & Applications" (Yamaha, 1986), Thor Zollinger, "FM Synthesis of Real Instruments" (2016),
+and the Yamaha FS1R manuals.

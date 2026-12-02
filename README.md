@@ -1,0 +1,57 @@
+# FS1R Editor
+
+An editor, librarian and AI sound-design assistant for the Yamaha FS1R (FM + formant synthesizer).
+
+- **Editor:** every voice parameter for all 8 operators (voiced and unvoiced), pitch EG, LFOs, filter, Formant/FM knob routing and Fseq switches. Edits are sent to the synth live.
+- **Algorithm view:** all 88 algorithms drawn from data, with carriers and modulators colour-coded and mute/solo per operator.
+- **Library:** save, tag and search voices; import and export `.syx`; fetch all 128 internal voices from the FS1R.
+- **AI assistant:** a chat that reads the current patch and edits it through tools, using Claude with your own Anthropic API key. Its knowledge comes from `web/knowledge/fs1r-sound-design.md`.
+
+## Run it
+
+**As a Mac app (Electron):**
+
+```sh
+npm install
+npm start          # build the page and open the app
+npm run dist:mac   # build a .dmg in release/
+```
+
+**In a browser:** run `npm run build:web` and open `dist/fs1r-editor.html` in Chrome or Edge. Safari and Firefox have no Web MIDI with SysEx.
+
+Run `npm test` to check the SysEx encoding, parameter packing and frequency conversions.
+
+## FS1R setup
+
+On the FS1R (UTILITY > MIDI):
+- Turn on **Rcv SysEx** and **Rcv Bulk**.
+- Set **Device No.** to match the **Dev** box in the editor.
+- To write voices into internal slots, turn memory protect off.
+
+The voice filter only acts when the performance part's **Filter Sw** is on.
+
+## Layout
+
+```
+web/src.html          page shell + CSS
+web/js/params.js      voice parameter map (from the FS1R Data List)
+web/js/voice.js       voice model, bulk dump encode/decode, frequency helpers
+web/js/midi.js        Web MIDI: throttled parameter changes, dump requests, notes
+web/js/ai.js          Claude assistant: system prompt, patch summary, tools
+web/js/app.js         UI
+web/js/algorithms.js  88 algorithm topologies
+web/knowledge/        sound-design notes the assistant loads
+tools/build-web.mjs   bundles web/ into dist/fs1r-editor.html
+electron/main.js      Mac app shell (grants MIDI + SysEx)
+```
+
+## Status
+
+The first version has been tested against a simulated FS1R only; it still needs a session with real hardware.
+
+Next steps:
+- Store the library as files and the API key in the macOS Keychain.
+- Performance and effects editing.
+- Fseq editing.
+
+See `NOTICE` for credits.

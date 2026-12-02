@@ -1,0 +1,87 @@
+// Web MIDI connection to the FS1R: parameter changes (throttled + coalesced), bulk dumps, notes.
+
+export class FS1RMidi {
+  constructor() {
+    this.access = null; this.input = null; this.output = null;
+    this.deviceId = 0;     // 0..15 (FS1R "Device No." minus 1)
+    this.part = 0;         // 0..3 edit part
+    this.channel = 0;      // note channel 0..15
+    this.queue = new Map(); this.timer = null; this.gapMs = 10;
+    this.pending = null;   // { match(msg) -> bool, resolve, timer }
+    this.onStatus = () => {}; this.onPorts = () => {};
+  }
+  get supported() { return !!navigator.requestMIDIAccess; }
+
+  async connect() {
+    if (!this.supported) throw new Error("This browser has no Web MIDI. Use Chrome or Edge.");
+    this.access = await navigator.requestMIDIAccess({ sysex: true });
+    this.access.onstatechange = () => this.onPorts();
+    this.onPorts();
+  }
+  ports() {
+    if (!this.access) return { inputs: [], outputs: [] };
+    return { inputs: [...this.access.inputs.values()], outputs: [...this.access.outputs.values()] };
+  }
+  setInput(id) {
+    if (this.input) this.input.onmidimessage = null;
+    this.input = this.ports().inputs.find(p => p.id === id) || null;
+    if (this.input) this.input.onmidimessage = e => this._recv(e.data);
+  }
+  setOutput(id) { this.output = this.ports().outputs.find(p => p.id === id) || null; }
+  get ready() { return !!this.output; }
+
+  send(bytes) { if (this.output) this.output.send(bytes); }
+
+  // ---- parameter change: F0 43 1n 5E hh mm ll 00 vv F7 (queued so the FS1R isn't flooded)
+  paramChange(hh, mm, ll, value) {
+    if (!this.output) return;
+    this.queue.set(`${hh}.${mm}.${ll}`, [0xF0, 0x43, 0x10 | this.deviceId, 0x5E, hh, mm, ll, (value >> 7) & 127, value & 127, 0xF7]);
+    if (!this.timer) this._pump();
+  }
+  _pump() {
+    const it = this.queue.entries().next();
+    if (it.done) { this.timer = null; return; }
+    const [k, msg] = it.value; this.queue.delete(k);
+    this.send(msg);
+    this.timer = setTimeout(() => this._pump(), this.gapMs);
+  }
+  // Send a changed voice byte (absolute index in the 608-byte voice) to the current part's edit buffer
+  sendVoiceByte(index, byte) {
+    if (index < 112) this.paramChange(0x40 + this.part, 0, index, byte);
+    else { const r = index - 112; this.paramChange(0x60 + this.part, Math.floor(r / 62), r % 62, byte); }
+  }
+  // Temporarily set an op's level without touching the model (mute / solo)
+  sendOpLevel(op, voiced, level) {
+    this.paramChange(0x60 + this.part, op, voiced ? 0x16 : 0x2E, level);
+  }
+
+  // ---- bulk
+  sendVoiceToPart(voice) { this.send(voice.toBulk(this.deviceId, 0x40 + this.part, 0, 0)); }
+  writeVoiceToInternal(voice, slot) { this.send(voice.toBulk(this.deviceId, 0x51, 0, slot)); }
+
+  // Dump request: F0 43 2n 5E hh mm ll F7 ; resolves with the bulk message
+  request(hh, mm, ll, timeoutMs = 2000) {
+    if (!this.output) return Promise.reject(new Error("No MIDI output selected"));
+    if (!this.input) return Promise.reject(new Error("Select the MIDI input the FS1R is connected to"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending = null; reject(new Error("No reply from the FS1R. Check MIDI cables, Device No., and that 'Rcv SysEx' is on.")); }, timeoutMs);
+      this.pending = { match: m => m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E && m[6] === hh && m[8] === ll, resolve, timer };
+      this.send([0xF0, 0x43, 0x20 | this.deviceId, 0x5E, hh, mm, ll, 0xF7]);
+    });
+  }
+  requestPartVoice() { return this.request(0x40 + this.part, 0, 0); }
+  requestInternalVoice(n) { return this.request(0x51, 0, n); }
+
+  _recv(data) {
+    if (data[0] !== 0xF0 || !this.pending) return;
+    const m = Array.from(data);
+    if (this.pending.match(m)) {
+      const { resolve, timer } = this.pending; this.pending = null; clearTimeout(timer); resolve(m);
+    }
+  }
+
+  // ---- notes
+  noteOn(n, vel = 100) { this.send([0x90 | this.channel, n, vel]); }
+  noteOff(n) { this.send([0x80 | this.channel, n, 0]); }
+  allNotesOff() { this.send([0xB0 | this.channel, 123, 0]); }
+}
