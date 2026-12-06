@@ -3,6 +3,8 @@
 An editor, librarian and AI sound-design assistant for the Yamaha FS1R (FM + formant synthesizer).
 
 - **Editor:** every voice parameter for all 8 operators (voiced and unvoiced), pitch EG, LFOs, filter, Formant/FM knob routing and Fseq switches. Edits are sent to the synth live.
+- **Controls:** drag knobs up/down (Shift = fine), scroll on them, use arrow keys, or double-click to type a value. Drag envelope points to set levels and times.
+- **Hints:** the `? hints` button explains whatever control you hover. The `keyboard` button shows or hides the on-screen keyboard.
 - **Algorithm view:** all 88 algorithms drawn from data, with carriers and modulators colour-coded and mute/solo per operator.
 - **Library:** save, tag and search voices; import and export `.syx`; fetch all 128 internal voices from the FS1R.
 - **AI assistant:** a chat that reads the current patch and edits it through tools, using Claude with your own Anthropic API key. Its knowledge comes from `web/knowledge/fs1r-sound-design.md`.
@@ -38,7 +40,8 @@ web/js/params.js      voice parameter map (from the FS1R Data List)
 web/js/voice.js       voice model, bulk dump encode/decode, frequency helpers
 web/js/midi.js        Web MIDI: throttled parameter changes, dump requests, notes
 web/js/ai.js          Claude assistant: system prompt, patch summary, tools
-web/js/app.js         UI
+web/js/app.js         UI (knobs, envelope editors, pages)
+web/js/hints.js       hover-hint text
 web/js/algorithms.js  88 algorithm topologies
 web/knowledge/        sound-design notes the assistant loads
 tools/build-web.mjs   bundles web/ into dist/fs1r-editor.html
@@ -54,4 +57,4 @@ Next steps:
 - Performance and effects editing.
 - Fseq editing.
 
-See `NOTICE` for credits.
+See `NOTICE` for credits. Fonts: Jost and VT323 (SIL Open Font License), embedded at build time.

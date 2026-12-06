@@ -30,6 +30,7 @@ const S = {
   libFilter: "", selectedLib: null,
   autoSend: store.get("fs1r.autoSend", true),
   octave: 0,
+  hints: store.get("fs1r.hints", true), more: store.get("fs1r.more", false), kbd: store.get("fs1r.kbd", true),
 };
 const midi = new FS1RMidi();
 const ai = new Assistant(() => S.voice, aiApply, () => { pushUndo(); S.voice = Voice.init(); afterLoad(); }, n => { S.voice.name = n; renderAll(); saveCurrent(); });
@@ -106,48 +107,175 @@ function aiApply(changes) {
   renderEditor(); renderHeader();
   return log;
 }
-
 // ------------------------------------------------------------------ controls
+const COLORS = { osc: "var(--c-osc)", lvl: "var(--c-lvl)", env: "var(--c-env)", noise: "var(--c-noise)", mod: "var(--c-lfo)" };
+const KNOB_A0 = -225, KNOB_SWEEP = 270;
+
+function knobArc(frac, r = 22, c = 28) {
+  const rad = d => d * Math.PI / 180, pt = d => [c + r * Math.cos(rad(d)), c + r * Math.sin(rad(d))];
+  const arc = (d1, d2) => { const [x1, y1] = pt(d1), [x2, y2] = pt(d2); return `M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${d2 - d1 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`; };
+  const a = KNOB_A0 + frac * KNOB_SWEEP, ind = [c + (r - 8) * Math.cos(rad(a)), c + (r - 8) * Math.sin(rad(a))];
+  return { track: arc(KNOB_A0, KNOB_A0 + KNOB_SWEEP), val: frac > 0.003 ? arc(KNOB_A0, a) : "M0 0", ix: ind[0].toFixed(1), iy: ind[1].toFixed(1) };
+}
+function knobFrac(p, raw) {
+  // bipolar params fill from the centre
+  if (p.center !== undefined) return { from: (p.center - p.min) / (p.max - p.min), to: (raw - p.min) / (p.max - p.min) };
+  return { from: 0, to: (raw - p.min) / (p.max - p.min) };
+}
+function knobSvgHTML(p, raw) {
+  const f = knobFrac(p, raw), k = knobArc(f.to);
+  let val = k.val;
+  if (p.center !== undefined) {
+    const a = Math.min(f.from, f.to), b = Math.max(f.from, f.to);
+    const ka = knobArc(a), kb = knobArc(b);
+    // draw the arc between centre and value
+    const rad = d => d * Math.PI / 180, pt = d => [28 + 22 * Math.cos(rad(d)), 28 + 22 * Math.sin(rad(d))];
+    const d1 = KNOB_A0 + a * KNOB_SWEEP, d2 = KNOB_A0 + b * KNOB_SWEEP, [x1, y1] = pt(d1), [x2, y2] = pt(d2);
+    val = b - a > 0.003 ? `M${x1.toFixed(1)} ${y1.toFixed(1)} A22 22 0 ${d2 - d1 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}` : "M0 0";
+    void ka; void kb;
+  }
+  return `<svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="17" class="kcap"/><path d="${k.track}" class="ktrack"/><path d="${val}" class="kval"/><line x1="28" y1="28" x2="${k.ix}" y2="${k.iy}" class="kind"/></svg>`;
+}
 function control(id, op = 0, opts = {}) {
   const p = byId[id], raw = S.voice.get(id, op);
   const label = opts.label ?? p.label;
-  const wrap = h("div", { class: "ctl" + (opts.wide ? " wide" : ""), title: p.hint || "" });
-  wrap.append(h("label", {}, label));
   if (p.list) {
-    const sel = h("select", { "data-id": id, "data-op": op });
+    if (p.list.length <= 4 && !opts.select) {
+      const seg = h("div", { class: "seg", role: "group", "aria-label": label, "data-id": id, "data-op": op });
+      p.list.forEach((t, i) => seg.append(h("button", { type: "button", class: i === raw ? "on" : "", "data-v": i, "aria-pressed": i === raw ? "true" : "false" }, t)));
+      return h("div", { class: "ctl segctl", "data-id": id, "data-op": op }, label ? h("span", { class: "lbl" }, label) : null, seg);
+    }
+    const sel = h("select", { "data-id": id, "data-op": op, "aria-label": label || p.label });
     p.list.forEach((t, i) => sel.append(h("option", { value: i, selected: i === raw }, t)));
-    wrap.append(sel);
-  } else {
-    const r = h("input", { type: "range", min: p.min, max: p.max, value: raw, "data-id": id, "data-op": op });
-    const out = h("output", {}, display(p, raw));
-    wrap.append(r, out);
+    return h("div", { class: "ctl selctl", "data-id": id, "data-op": op }, label ? h("span", { class: "lbl" }, label) : null, sel);
   }
-  return wrap;
+  const size = opts.size || "md";
+  const k = h("div", {
+    class: `knob ${size}`, tabindex: 0, role: "slider", "aria-label": p.label + (p.scope === "op" ? ` op ${op + 1}` : ""),
+    "aria-valuemin": p.min, "aria-valuemax": p.max, "aria-valuenow": raw, "aria-valuetext": display(p, raw),
+    "data-id": id, "data-op": op, style: `--kc:${opts.color || COLORS.osc}`,
+  });
+  k.innerHTML = knobSvgHTML(p, raw);
+  k.append(h("output", {}, display(p, raw)));
+  if (label) k.append(h("span", { class: "lbl" }, label));
+  return k;
 }
-function onControlInput(e) {
-  const el = e.target; if (!el.dataset.id) return;
-  const id = el.dataset.id, op = +el.dataset.op;
+function updateControl(id, op) {
+  const p = byId[id], raw = S.voice.get(id, op);
+  $$(`[data-id="${id}"][data-op="${op}"]`).forEach(el => {
+    if (el.classList.contains("knob")) {
+      el.querySelector("svg").outerHTML = knobSvgHTML(p, raw);
+      el.querySelector("output").textContent = display(p, raw);
+      el.setAttribute("aria-valuenow", raw); el.setAttribute("aria-valuetext", display(p, raw));
+    } else if (el.tagName === "SELECT") el.value = raw;
+    else if (el.classList.contains("seg")) $$("button", el).forEach(b => { const on = +b.dataset.v === raw; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  });
+}
+const STRUCTURAL = ["algorithm", "vMode", "vForm", "uMode", "vLevel", "uLevel"];
+function change(id, op, raw, { live = false } = {}) {
   if (!S._dragUndo) { pushUndo(); S._dragUndo = true; }
-  setParam(id, op, +el.value);
-  const out = el.parentElement.querySelector("output");
-  if (out) out.textContent = S.voice.show(id, op);
+  if (!setParam(id, op, raw)) return;
+  updateControl(id, op);
   liveRefresh(id, op);
+  if (!live) endChange(id);
 }
-function onControlChange(e) {
+function endChange(id) {
   S._dragUndo = false;
-  const id = e.target.dataset.id; if (!id) return;
-  // structural params re-render the editor
-  if (["algorithm", "vMode", "vForm", "vCoarse", "vFine", "uCoarse", "uFine", "uMode", "vLevel", "uLevel"].includes(id) || /Dest$/.test(id)) renderEditor();
+  if (id && (STRUCTURAL.includes(id) || /Dest$/.test(id))) renderEditor();
+  renderHeader();
 }
+
+// Knob dragging / wheel / keys (delegated on the editor)
+function bindKnobs(root) {
+  let drag = null;
+  root.addEventListener("pointerdown", e => {
+    const k = e.target.closest(".knob"); if (!k || e.button !== 0) return;
+    e.preventDefault(); k.focus(); k.setPointerCapture(e.pointerId);
+    drag = { k, id: k.dataset.id, op: +k.dataset.op, y: e.clientY, raw: S.voice.get(k.dataset.id, +k.dataset.op) };
+    k.classList.add("drag");
+  });
+  root.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const p = byId[drag.id], span = p.max - p.min;
+    const px = e.shiftKey ? 600 : Math.max(120, Math.min(220, span * 3)); // pixels for the full range; shift = fine
+    const raw = Math.round(drag.raw + (drag.y - e.clientY) * span / px);
+    change(drag.id, drag.op, Math.max(p.min, Math.min(p.max, raw)), { live: true });
+  });
+  const end = () => { if (!drag) return; drag.k.classList.remove("drag"); endChange(drag.id); drag = null; };
+  root.addEventListener("pointerup", end); root.addEventListener("pointercancel", end);
+  root.addEventListener("wheel", e => {
+    const k = e.target.closest(".knob"); if (!k) return;
+    e.preventDefault();
+    const id = k.dataset.id, op = +k.dataset.op;
+    change(id, op, S.voice.get(id, op) + (e.deltaY < 0 ? 1 : -1));
+  }, { passive: false });
+  root.addEventListener("keydown", e => {
+    const k = e.target.closest(".knob"); if (!k) return;
+    const id = k.dataset.id, op = +k.dataset.op, p = byId[id], v = S.voice.get(id, op);
+    const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+    if (step) { e.preventDefault(); change(id, op, v + step); }
+    else if (e.key === "Home") { e.preventDefault(); change(id, op, p.min); }
+    else if (e.key === "End") { e.preventDefault(); change(id, op, p.max); }
+  });
+  root.addEventListener("dblclick", async e => {
+    const k = e.target.closest(".knob"); if (!k) return;
+    const id = k.dataset.id, op = +k.dataset.op, p = byId[id];
+    const v = await askText(`${p.label}`, String(fromRaw(p, S.voice.get(id, op))), `Type a value (${rangeText(p)})`);
+    if (v == null || v === "") return;
+    try { change(id, op, toRaw(p, v)); } catch (err) { status(err.message, "err"); }
+  });
+  root.addEventListener("click", e => {
+    const b = e.target.closest(".seg button"); if (!b) return;
+    const seg = b.closest(".seg"); change(seg.dataset.id, +seg.dataset.op, +b.dataset.v);
+  });
+  root.addEventListener("change", e => {
+    const s = e.target; if (s.tagName !== "SELECT" || !s.dataset.id) return;
+    change(s.dataset.id, +s.dataset.op, +s.value);
+  });
+}
+
 // light updates while dragging
 function liveRefresh(id, op) {
   if (id === "vCoarse" || id === "vFine" || id === "vMode") $$(`[data-freq="${op}"]`).forEach(el => el.textContent = S.voice.opFreqText(op));
   if (id === "uCoarse" || id === "uFine") $$(`[data-ufreq="${op}"]`).forEach(el => el.textContent = S.voice.uFreqText(op));
-  if (/^v[LT]\d$|^vHold$/.test(id)) { const g = $(`[data-eg="v${op}"]`); if (g) g.replaceWith(egGraph("v", op)); }
-  if (/^u[LT]\d$|^uHold$/.test(id)) { const g = $(`[data-eg="u${op}"]`); if (g) g.replaceWith(egGraph("u", op)); }
-  if (/^peg/.test(id)) { const g = $(`[data-eg="peg"]`); if (g) g.replaceWith(pegGraph()); }
-  if (/^feg/.test(id)) { const g = $(`[data-eg="feg"]`); if (g) g.replaceWith(fegGraph()); }
-  if (id === "algorithm" || id === "feedback") { const a = $("#algo-svg"); if (a) a.replaceWith(algoSvg()); }
+  for (const [kind, spec] of Object.entries(EG)) {
+    if ([...spec.L, ...spec.T, spec.start, spec.hold].includes(id)) $$(`.egwrap[data-eg="${kind}"]`).forEach(w => drawEg(w));
+  }
+  if (id === "algorithm" || id === "feedback" || id === "vLevel") { const a = $("#algo-svg"); if (a) a.replaceWith(algoSvg()); }
+}
+
+// ------------------------------------------------------------------ hover hints
+function showHint(el) {
+  const bar = $("#hintbar"); if (!S.hints || !bar) return;
+  let title = "", text = "";
+  if (el?.dataset.hint) { title = el.dataset.hintTitle || ""; text = el.dataset.hint; }
+  else if (el?.dataset.id && byId[el.dataset.id]) { const p = byId[el.dataset.id]; title = p.label; text = hintFor(p); }
+  if (!text) { title = "hints on"; text = "Hover over any control to see what it does. Drag knobs up and down (hold Shift for fine steps), scroll on them, or double-click to type a value."; }
+  $("#hint-title").textContent = title; $("#hint-text").textContent = text;
+}
+function bindHints() {
+  document.addEventListener("mouseover", e => {
+    if (!S.hints) return;
+    showHint(e.target.closest("[data-id], [data-hint]"));
+  });
+  document.addEventListener("focusin", e => { if (S.hints) showHint(e.target.closest("[data-id], [data-hint]")); });
+}
+function setHints(on) {
+  S.hints = on; store.set("fs1r.hints", on);
+  $("#hintbar").hidden = !on; $("#hints").setAttribute("aria-pressed", on); $("#hints").classList.toggle("on", on);
+  if (on) showHint(null);
+}
+
+// ------------------------------------------------------------------ in-app text dialog (Electron has no prompt())
+function askText(title, value = "", help = "") {
+  return new Promise(resolve => {
+    const d = $("#askdlg");
+    $("#ask-title").textContent = title; $("#ask-help").textContent = help;
+    const inp = $("#ask-input"); inp.value = value;
+    d.returnValue = "";
+    d.onclose = () => resolve(d.returnValue === "ok" ? inp.value : null);
+    d.showModal(); inp.select();
+  });
 }
 
 // ------------------------------------------------------------------ graphics
@@ -171,15 +299,15 @@ function algoLayout(a) {
   }
   return { level, x, maxL, cols: Math.max(...Object.values(x)) + 1 };
 }
-function algoSvg(small = false) {
+function algoSvg() {
   const a = S.voice.algorithm, L = algoLayout(a);
-  const cw = small ? 30 : 44, rh = small ? 30 : 44, bw = small ? 20 : 28;
-  const W = Math.max(L.cols * cw + 20, 120), H = (L.maxL + 1) * rh + 34;
-  const px = o => 10 + L.x[o] * cw + cw / 2, py = o => H - 30 - L.level[o] * rh;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "algo", id: small ? "" : "algo-svg", role: "img", "aria-label": `Algorithm ${a.n}` });
+  const cw = 40, rh = 42, bw = 26;
+  const W = Math.max(L.cols * cw + 24, 140), H = (L.maxL + 1) * rh + 30;
+  const px = o => 12 + L.x[o] * cw + cw / 2, py = o => H - 28 - L.level[o] * rh;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "algo", id: "algo-svg", role: "img", "aria-label": `Algorithm ${a.n}` });
   for (const [m, t] of a.edges) svg.append(sv("line", { x1: px(m), y1: py(m) + bw / 2, x2: px(t), y2: py(t) - bw / 2, class: "edge" }));
-  for (const o of a.carriers) svg.append(sv("line", { x1: px(o), y1: py(o) + bw / 2, x2: px(o), y2: H - 12, class: "edge out" }));
-  svg.append(sv("line", { x1: 10, y1: H - 12, x2: W - 10, y2: H - 12, class: "edge out" }));
+  for (const o of a.carriers) svg.append(sv("line", { x1: px(o), y1: py(o) + bw / 2, x2: px(o), y2: H - 10, class: "edge" }));
+  svg.append(sv("line", { x1: 8, y1: H - 10, x2: W - 8, y2: H - 10, class: "edge" }));
   if (a.fb) {
     const [f, t] = a.fb, x0 = px(f) + bw / 2, x1 = x0 + 7;
     svg.append(sv("path", { d: `M${x0} ${py(f) + 4} H${x1} V${py(t) - bw / 2 - 5} H${px(t)} V${py(t) - bw / 2}`, class: "fb" }));
@@ -187,150 +315,201 @@ function algoSvg(small = false) {
   for (let o = 1; o <= 8; o++) {
     const silent = S.voice.get("vLevel", o - 1) === 0, carrier = a.carriers.includes(o);
     const g = sv("g", { class: `opbox ${carrier ? "car" : "mod"} ${silent ? "silent" : ""} ${S.op === o - 1 ? "sel" : ""}`, "data-op": o - 1 });
-    g.append(sv("rect", { x: px(o) - bw / 2, y: py(o) - bw / 2, width: bw, height: bw, rx: 4 }));
-    const t = sv("text", { x: px(o), y: py(o) + (small ? 4 : 5) }); t.textContent = o; g.append(t);
+    g.append(sv("rect", { x: px(o) - bw / 2, y: py(o) - bw / 2, width: bw, height: bw, rx: 5 }));
+    const t = sv("text", { x: px(o), y: py(o) + 6 }); t.textContent = o; g.append(t);
     svg.append(g);
   }
   svg.addEventListener("click", e => { const g = e.target.closest(".opbox"); if (g) { S.op = +g.dataset.op; S.tab = "operator"; renderEditor(); } });
   return svg;
 }
-function envPath(points, W, H) {
-  return points.map(([x, y], i) => `${i ? "L" : "M"}${(x * W).toFixed(1)} ${(H - 2 - y * (H - 4)).toFixed(1)}`).join(" ");
+
+// ---- draggable envelopes
+const EG = {
+  v: { L: ["vL1", "vL2", "vL3", "vL4"], T: ["vT1", "vT2", "vT3", "vT4"], start: "vL4", hold: "vHold", max: 99 },
+  u: { L: ["uL1", "uL2", "uL3", "uL4"], T: ["uT1", "uT2", "uT3", "uT4"], start: "uL4", hold: "uHold", max: 99 },
+  peg: { L: ["pegL1", "pegL2", "pegL3", "pegL4"], T: ["pegT1", "pegT2", "pegT3", "pegT4"], start: "pegL0", max: 100, center: true },
+  feg: { L: ["fegL1", "fegL2", "fegL3", "fegL4"], T: ["fegT1", "fegT2", "fegT3", "fegT4"], start: "fegL4", max: 100, center: true },
+};
+const EGW = 640, EGH = 170, EGTOP = 16, EGBOT = 156;
+function egGeom(kind, op) {
+  const s = EG[kind], g = id => S.voice.get(id, kind === "v" || kind === "u" ? op : 0);
+  const Y = l => EGBOT - (l / s.max) * (EGBOT - EGTOP), tw = t => 14 + t * 1.3;
+  const x0 = 12, xh = x0 + (s.hold ? g(s.hold) * 0.5 : 0);
+  const pts = [], starts = [];
+  let x = xh;
+  for (let i = 0; i < 3; i++) { starts.push(x); x += tw(g(s.T[i])); pts.push([x, Y(g(s.L[i]))]); }
+  const susEnd = x + 80; starts.push(susEnd);
+  const xr = Math.min(EGW - 12, susEnd + tw(g(s.T[3]))); pts.push([xr, Y(g(s.L[3]))]);
+  const startY = Y(g(s.start));
+  const line = [[x0, startY], [xh, startY], pts[0], pts[1], pts[2], [susEnd, pts[2][1]], pts[3]];
+  return { pts, starts, line, susX: [pts[2][0], susEnd], Y, s };
 }
-function envSvg(key, pts, W = 260, H = 70, center = false) {
-  const total = pts[pts.length - 1][0] || 1;
-  const norm = pts.map(([x, y]) => [x / total, y]);
-  const s = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "eg", "data-eg": key });
-  if (center) s.append(sv("line", { x1: 0, x2: W, y1: H / 2, y2: H / 2, class: "mid" }));
-  s.append(sv("path", { d: envPath(norm, W, H), class: "env" }));
-  return s;
+function egEditor(kind, op = 0) {
+  const w = h("div", { class: "egwrap", "data-eg": kind, "data-op": op, "data-hint": "Drag a point: up/down sets its level, left/right sets its time. Times are FS1R times: further right = slower.", "data-hint-title": "envelope" });
+  const svg = sv("svg", { viewBox: `0 0 ${EGW} ${EGH}`, class: "eg", role: "img", "aria-label": "Envelope editor" });
+  w.append(svg); drawEg(w);
+  let drag = null;
+  svg.addEventListener("pointerdown", e => {
+    const hnd = e.target.closest(".handle"); if (!hnd) return;
+    e.preventDefault(); svg.setPointerCapture(e.pointerId); pushUndo(); S._dragUndo = true;
+    drag = +hnd.dataset.i; w.classList.add("drag");
+  });
+  svg.addEventListener("pointermove", e => {
+    if (drag == null) return;
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * EGW, py = (e.clientY - r.top) / r.height * EGH;
+    const G = egGeom(kind, op), s = G.s, o = kind === "v" || kind === "u" ? op : 0;
+    const lvl = Math.round(Math.max(0, Math.min(s.max, (EGBOT - py) / (EGBOT - EGTOP) * s.max)));
+    const t = Math.round(Math.max(0, Math.min(99, (px - G.starts[drag] - 14) / 1.3)));
+    for (const [id, v] of [[s.L[drag], lvl], [s.T[drag], t]]) if (setParam(id, o, v)) { updateControl(id, o); }
+    $$(`.egwrap[data-eg="${kind}"]`).forEach(x => drawEg(x));
+  });
+  const end = () => { if (drag == null) return; drag = null; w.classList.remove("drag"); endChange(); };
+  svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+  return w;
 }
-const tw = t => 2 + t * 0.6; // EG time -> drawing width (roughly)
-function egGraph(prefix, op) {
-  const g = id => S.voice.get(prefix + id, op);
-  const L = [g("L1"), g("L2"), g("L3"), g("L4")].map(v => v / 99);
-  let x = 0; const pts = [[0, L[3]]];
-  x += tw(g("Hold")) * 0.5; pts.push([x, L[3]]);
-  x += tw(g("T1")); pts.push([x, L[0]]);
-  x += tw(g("T2")); pts.push([x, L[1]]);
-  x += tw(g("T3")); pts.push([x, L[2]]);
-  x += 25; pts.push([x, L[2]]);
-  x += tw(g("T4")); pts.push([x, L[3]]);
-  return envSvg(prefix + op, pts);
-}
-function pegGraph() {
-  const g = id => S.voice.get(id), lv = n => g("pegL" + n) / 100;
-  let x = 0; const pts = [[0, lv(0)]];
-  for (const n of [1, 2, 3]) { x += tw(g("pegT" + n)); pts.push([x, lv(n)]); }
-  x += 25; pts.push([x, lv(3)]); x += tw(g("pegT4")); pts.push([x, lv(4)]);
-  return envSvg("peg", pts, 260, 70, true);
-}
-function fegGraph() {
-  const g = id => S.voice.get(id), lv = n => g("fegL" + n) / 100;
-  let x = 0; const pts = [[0, lv(4)]];
-  for (const n of [1, 2, 3]) { x += tw(g("fegT" + n)); pts.push([x, lv(n)]); }
-  x += 25; pts.push([x, lv(3)]); x += tw(g("fegT4")); pts.push([x, lv(4)]);
-  return envSvg("feg", pts, 260, 70, true);
+function drawEg(w) {
+  const kind = w.dataset.eg, op = +w.dataset.op, svg = w.querySelector("svg"), G = egGeom(kind, op);
+  const d = G.line.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  svg.replaceChildren(
+    sv("line", { x1: 0, x2: EGW, y1: EGBOT, y2: EGBOT, class: "base" }),
+    ...(G.s.center ? [sv("line", { x1: 0, x2: EGW, y1: G.Y(G.s.max / 2), y2: G.Y(G.s.max / 2), class: "mid" })] : []),
+    sv("line", { x1: G.susX[0], x2: G.susX[0], y1: 8, y2: EGBOT, class: "mid" }),
+    sv("line", { x1: G.susX[1], x2: G.susX[1], y1: 8, y2: EGBOT, class: "mid" }),
+    (() => { const t = sv("text", { x: (G.susX[0] + G.susX[1]) / 2, y: 22, class: "egtxt" }); t.textContent = "key held"; return t; })(),
+    sv("path", { d: d + ` L${G.line[G.line.length - 1][0].toFixed(1)} ${EGBOT} L12 ${EGBOT} Z`, class: "envfill" }),
+    sv("path", { d, class: "env" }),
+    ...G.pts.flatMap((p, i) => {
+      const lab = sv("text", { x: p[0], y: p[1] < 46 ? p[1] + 28 : p[1] - 16, class: "egtxt num" }); lab.textContent = i + 1;
+      return [sv("circle", { cx: p[0], cy: p[1], r: 10, class: "handle", "data-i": i }), lab];
+    }),
+  );
 }
 
 // ------------------------------------------------------------------ editor tabs
-function section(title, ...kids) { return h("section", { class: "card" }, h("h3", {}, title), ...kids); }
-function grid(...kids) { return h("div", { class: "grid" }, ...kids); }
+function card(title, color, ...kids) {
+  return h("section", { class: "card" }, h("h2", {}, h("span", { class: "dot", style: `background:${color}` }), title), ...kids);
+}
+function row(...kids) { return h("div", { class: "krow" }, ...kids); }
+function lcd(text, sub, attrs = {}) { return h("div", { class: "lcd", ...attrs }, h("span", { class: "big" }, text), sub ? h("span", { class: "sub" }, sub) : null); }
 
 function renderOverview() {
   const v = S.voice, a = v.algorithm;
   const algoNav = h("div", { class: "algo-nav" },
-    h("button", { class: "icon", title: "Previous algorithm", onclick: () => stepAlgo(-1) }, "‹"),
-    h("span", {}, "Algorithm ", h("b", {}, a.n)),
-    h("button", { class: "icon", title: "Next algorithm", onclick: () => stepAlgo(1) }, "›"));
-  const left = section("Algorithm", algoNav, algoSvg(), grid(control("feedback"), control("noteShift"), control("category")),
-    h("p", { class: "hint" }, "Bottom row = carriers (what you hear). Ops above are modulators (they shape brightness). Click an op to edit it."));
+    h("button", { class: "icon", "aria-label": "Previous algorithm", onclick: () => stepAlgo(-1) }, "‹"),
+    h("span", { class: "lcdnum" }, "alg ", String(a.n).padStart(2, "0")),
+    h("button", { class: "icon", "aria-label": "Next algorithm", onclick: () => stepAlgo(1) }, "›"));
+  const left = card("algorithm", COLORS.osc,
+    h("div", { class: "screen", "data-hint": "How the 8 operators connect. Ops on the bottom line are carriers you hear; ops above are modulators that change their tone. The orange loop is feedback. Click an op to edit it.", "data-hint-title": "algorithm" }, algoNav, algoSvg()),
+    row(control("feedback", 0, { color: COLORS.lvl }), control("noteShift"), control("category", 0, { select: true })));
 
   const rows = [];
   for (let op = 0; op < 8; op++) {
     const carrier = a.carriers.includes(op + 1);
     const role = carrier ? "out" : "→ " + a.edges.filter(e => e[0] === op + 1).map(e => e[1]).join(",");
     rows.push(h("tr", { class: (isSilenced(op) ? "muted " : "") + (S.op === op ? "sel" : "") },
-      h("td", {}, h("button", { class: "opnum", onclick: () => { S.op = op; S.tab = "operator"; renderEditor(); } }, op + 1)),
-      h("td", {}, h("span", { class: "role " + (carrier ? "car" : "mod") }, role), a.fb && a.fb[0] === op + 1 ? h("span", { class: "fbtag", title: "Feedback source" }, "fb") : null),
-      h("td", { class: "mono", "data-freq": op }, v.opFreqText(op)),
-      h("td", {}, control("vForm", op, { label: "" })),
-      h("td", {}, control("vLevel", op, { label: "" })),
-      h("td", {}, control("uLevel", op, { label: "" })),
+      h("td", {}, h("button", { class: "opkey sm " + (carrier ? "car" : "mod"), "aria-label": `Edit operator ${op + 1}`, onclick: () => { S.op = op; S.tab = "operator"; renderEditor(); } }, op + 1)),
+      h("td", { class: "role" }, role, a.fb && a.fb[0] === op + 1 ? h("span", { class: "fbtag", title: "Feedback source" }, "fb") : null),
+      h("td", { class: "lcdnum", "data-freq": op }, v.opFreqText(op)),
+      h("td", {}, control("vForm", op, { label: "", select: true })),
+      h("td", {}, control("vLevel", op, { label: "", size: "sm", color: COLORS.lvl })),
+      h("td", {}, control("uLevel", op, { label: "", size: "sm", color: COLORS.noise })),
       h("td", { class: "ms" },
-        h("button", { class: "tog" + (S.muted.has(op) ? " on" : ""), title: "Mute", onclick: () => { S.muted.has(op) ? S.muted.delete(op) : S.muted.add(op); applyMutes(); renderEditor(); } }, "M"),
-        h("button", { class: "tog" + (S.solo === op ? " on" : ""), title: "Solo", onclick: () => { S.solo = S.solo === op ? null : op; applyMutes(); renderEditor(); } }, "S"))));
+        h("button", { class: "tog" + (S.muted.has(op) ? " on" : ""), "aria-pressed": S.muted.has(op), "aria-label": `Mute op ${op + 1}`, onclick: () => { S.muted.has(op) ? S.muted.delete(op) : S.muted.add(op); applyMutes(); renderEditor(); } }, "m"),
+        h("button", { class: "tog" + (S.solo === op ? " on" : ""), "aria-pressed": S.solo === op, "aria-label": `Solo op ${op + 1}`, onclick: () => { S.solo = S.solo === op ? null : op; applyMutes(); renderEditor(); } }, "s"))));
   }
   const table = h("table", { class: "ops" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Op"), h("th", { title: "Carriers go to the output; modulators feed the listed ops" }, "To"), h("th", {}, "Freq"), h("th", {}, "Form"), h("th", {}, "Voiced level"), h("th", {}, "Noise level"), h("th", {}, ""))),
+    h("thead", {}, h("tr", {}, h("th", {}, "op"), h("th", { title: "Carriers go to the output; modulators feed the listed ops" }, "to"), h("th", {}, "freq"), h("th", {}, "form"), h("th", {}, "level"), h("th", {}, "noise"), h("th", {}, ""))),
     h("tbody", {}, rows));
-  return h("div", { class: "overview" }, left, section("Operators", h("div", { class: "tablewrap" }, table)));
+  return h("div", { class: "overview" }, left, card("operators", COLORS.lvl, h("div", { class: "tablewrap" }, table)));
 }
-function stepAlgo(d) {
-  pushUndo();
-  setParam("algorithm", 0, (S.voice.get("algorithm") + d + 88) % 88);
-  renderEditor();
-}
+function stepAlgo(d) { change("algorithm", 0, (S.voice.get("algorithm") + d + 88) % 88); }
 
 function renderOperator() {
-  const op = S.op, v = S.voice, a = v.algorithm;
-  const tabs = h("div", { class: "optabs" }, [...Array(8)].map((_, i) =>
-    h("button", { class: (i === op ? "on " : "") + (a.carriers.includes(i + 1) ? "car" : "mod"), onclick: () => { S.op = i; renderEditor(); } }, `Op ${i + 1}`)));
-  const fixed = v.get("vMode", op) === 1, form = v.get("vForm", op);
-  const ratioInput = h("input", { class: "num", type: "text", value: fixed ? "" : v.opFreqText(op), placeholder: fixed ? "Hz" : "ratio", title: fixed ? "Type a frequency in Hz" : "Type a ratio, e.g. 1.41" });
-  ratioInput.addEventListener("change", () => {
-    const n = parseFloat(ratioInput.value); if (!Number.isFinite(n)) return;
-    pushUndo();
-    const [c, f] = fixed ? hzToCoarseFine(n) : ratioToCoarseFine(n);
-    setParam("vCoarse", op, c); setParam("vFine", op, f); renderEditor();
-  });
-  const role = a.carriers.includes(op + 1) ? "Carrier — its level sets loudness" : "Modulator — its level sets brightness (modulation index)";
-  const voiced = section(`Op ${op + 1} · Voiced`, h("p", { class: "hint" }, role),
-    h("h4", {}, "Oscillator"),
-    grid(control("vMode", op), control("vCoarse", op), control("vFine", op),
-      h("div", { class: "ctl" }, h("label", {}, fixed ? "Frequency (type Hz)" : "Ratio (type to set)"), h("div", { class: "freqrow" }, h("span", { class: "mono big", "data-freq": op }, v.opFreqText(op)), ratioInput)),
-      control("vForm", op), form !== 0 ? control("vBandRatio", op, { label: form === 7 ? "Bandwidth" : form >= 5 ? "Resonance" : "Band Spectrum" }) : null,
-      form !== 0 ? control("vSkirt", op) : null, control("vDetune", op), control("vTranspose", op), control("vNoteScale", op), control("vKeySync", op), control("vFseqTrack", op)),
-    h("h4", {}, "Envelope (times: bigger = slower)"), egGraph("v", op),
-    grid(control("vL1", op), control("vL2", op), control("vL3", op), control("vL4", op), control("vT1", op), control("vT2", op), control("vT3", op), control("vT4", op), control("vHold", op), control("vTimeScale", op)),
-    h("h4", {}, "Level & keyboard"),
-    grid(control("vLevel", op), control("vVel", op), control("vBreak", op), control("vLDepth", op), control("vRDepth", op), control("vLCurve", op), control("vRCurve", op), control("vEgBias", op)),
-    h("h4", {}, "Modulation"),
-    grid(control("vPms", op), control("vAms", op), control("vFms", op), control("vFreqVel", op), control("vFreqBias", op), control("vBwBias", op)),
-    h("h4", {}, "Frequency EG"),
-    grid(control("vFegInit", op), control("vFegAtkVal", op), control("vFegAtkTime", op), control("vFegDecTime", op)));
+  const op = S.op, v = S.voice, a = v.algorithm, isCar = a.carriers.includes(op + 1);
+  const keys = h("div", { class: "opkeys", role: "group", "aria-label": "Operator" }, [...Array(8)].map((_, i) => {
+    const car = a.carriers.includes(i + 1);
+    return h("button", { class: `opkey ${car ? "car" : "mod"} ${i === op ? "on" : ""} ${v.get("vLevel", i) === 0 ? "silent" : ""}`, "aria-pressed": i === op, "aria-label": `Operator ${i + 1}`, onclick: () => { S.op = i; renderEditor(); } }, i + 1);
+  }));
+  const targets = a.edges.filter(e => e[0] === op + 1).map(e => e[1]);
+  const head = h("div", { class: "ophead" },
+    h("h1", {}, `operator ${op + 1}`),
+    h("span", { class: "badge " + (isCar ? "car" : "mod") }, isCar ? "carrier" : `modulator → op ${targets.join(", ")}`),
+    h("span", { class: "dim" }, isCar ? "its level sets loudness" : "its level shapes brightness"), keys);
 
-  const unv = section(`Op ${op + 1} · Unvoiced (noise)`, h("p", { class: "hint" }, "A band of filtered noise that goes straight to the output. Good for breath, air, and consonants."),
-    grid(control("uLevel", op), control("uMode", op), control("uCoarse", op), control("uFine", op),
-      h("div", { class: "ctl" }, h("label", {}, "Centre"), h("span", { class: "mono big", "data-ufreq": op }, v.uFreqText(op))),
-      control("uBw", op), control("uRes", op), control("uSkirt", op), control("uTranspose", op), control("uNoteScale", op)),
-    h("h4", {}, "Envelope"), egGraph("u", op),
-    grid(control("uL1", op), control("uL2", op), control("uL3", op), control("uL4", op), control("uT1", op), control("uT2", op), control("uT3", op), control("uT4", op), control("uHold", op), control("uTimeScale", op)),
-    h("h4", {}, "Sensitivity"),
-    grid(control("uVel", op), control("uLevelKs", op), control("uAms", op), control("uFms", op), control("uFreqVel", op), control("uFreqBias", op), control("uBwBias", op), control("uEgBias", op)),
-    h("h4", {}, "Frequency EG"),
-    grid(control("uFegInit", op), control("uFegAtkVal", op), control("uFegAtkTime", op), control("uFegDecTime", op)));
-  return h("div", {}, tabs, h("div", { class: "opcols" }, voiced, unv));
+  const fixed = v.get("vMode", op) === 1, form = v.get("vForm", op);
+  const freqIn = h("input", { class: "freqin", type: "text", value: "", placeholder: fixed ? "type Hz" : "type ratio", "aria-label": fixed ? "Frequency in Hz" : "Frequency ratio" });
+  freqIn.addEventListener("change", () => {
+    const n = parseFloat(freqIn.value); if (!Number.isFinite(n)) return;
+    pushUndo(); S._dragUndo = true;
+    const [c, f] = fixed ? hzToCoarseFine(n) : ratioToCoarseFine(n);
+    setParam("vCoarse", op, c); setParam("vFine", op, f); endChange(); renderEditor();
+  });
+  const osc = card("oscillator", COLORS.osc,
+    h("div", { class: "cardtop" }, control("vMode", op, { label: "" })),
+    h("div", { class: "lcd" }, h("span", { class: "big", "data-freq": op }, v.opFreqText(op)), h("span", { class: "sub" }, fixed ? "fixed" : "ratio"), freqIn),
+    row(control("vCoarse", op), control("vFine", op), control("vDetune", op)),
+    h("span", { class: "lbl block" }, "spectral form"),
+    formPicker(op),
+    form !== 0 ? row(control("vBandRatio", op, { label: form === 7 ? "Bandwidth" : form >= 5 ? "Resonance" : "Band" }), control("vSkirt", op)) : null);
+
+  const lvl = card("level", COLORS.lvl,
+    row(control("vLevel", op, { size: "lg", color: COLORS.lvl, label: "Output" }), control("vVel", op, { color: COLORS.lvl, label: "Velocity" }), control("vRDepth", op, { color: COLORS.lvl, label: "Key scale" })),
+    h("h2", { class: "sub2" }, h("span", { class: "dot", style: `background:${COLORS.noise}` }), "noise (unvoiced)"),
+    row(control("uLevel", op, { size: "sm", color: COLORS.noise, label: "Level" }), control("uBw", op, { size: "sm", color: COLORS.noise, label: "Width" }), control("uRes", op, { size: "sm", color: COLORS.noise, label: "Reso" }), control("uCoarse", op, { size: "sm", color: COLORS.noise, label: "Octave" })),
+    h("div", { class: "lcd small" }, h("span", { class: "big", "data-ufreq": op }, v.uFreqText(op)), h("span", { class: "sub" }, "noise centre")),
+    control("uMode", op, { label: "" }));
+
+  const envKnobs = [..."1234"].map(n => control("vL" + n, op, { size: "xs", color: COLORS.env, label: "L" + n }))
+    .concat([..."1234"].map(n => control("vT" + n, op, { size: "xs", color: COLORS.env, label: "T" + n })));
+  const env = card("envelope", COLORS.env, h("span", { class: "dim right" }, "drag the points"),
+    egEditor("v", op), h("div", { class: "krow eight" }, envKnobs),
+    row(control("vHold", op, { size: "sm", color: COLORS.env }), control("vTimeScale", op, { size: "sm", color: COLORS.env })));
+
+  const moreBtn = h("button", { class: "more", "aria-expanded": S.more, onclick: () => { S.more = !S.more; store.set("fs1r.more", S.more); renderEditor(); } },
+    S.more ? "− less" : "+ more", h("span", { class: "dim" }, "  level scaling · sensitivity · freq EG · noise envelope"));
+  const more = S.more ? h("div", { class: "cols" },
+    card("level scaling", COLORS.lvl, row(control("vBreak", op, { size: "sm", color: COLORS.lvl }), control("vLDepth", op, { size: "sm", color: COLORS.lvl }), control("vRDepth", op, { size: "sm", color: COLORS.lvl })),
+      control("vLCurve", op), control("vRCurve", op)),
+    card("sensitivity", COLORS.mod, row(...["vPms", "vAms", "vFms", "vFreqVel", "vFreqBias", "vBwBias", "vEgBias"].map(id => control(id, op, { size: "sm", color: COLORS.mod })))),
+    card("frequency EG · extras", COLORS.osc, row(...["vFegInit", "vFegAtkVal", "vFegAtkTime", "vFegDecTime", "vTranspose", "vNoteScale"].map(id => control(id, op, { size: "sm" }))),
+      control("vKeySync", op), control("vFseqTrack", op, { select: true })),
+    card("noise envelope & detail", COLORS.noise, egEditor("u", op),
+      h("div", { class: "krow eight" }, [..."1234"].map(n => control("uL" + n, op, { size: "xs", color: COLORS.noise, label: "L" + n })).concat([..."1234"].map(n => control("uT" + n, op, { size: "xs", color: COLORS.noise, label: "T" + n })))),
+      row(...["uFine", "uSkirt", "uTranspose", "uNoteScale", "uHold", "uTimeScale", "uVel", "uLevelKs", "uAms", "uFms", "uFreqVel", "uFreqBias", "uBwBias", "uEgBias", "uFegInit", "uFegAtkVal", "uFegAtkTime", "uFegDecTime"].map(id => control(id, op, { size: "sm", color: COLORS.noise }))))) : null;
+
+  return h("div", { class: "oppage" }, head, h("div", { class: "opgrid" }, osc, lvl), env, moreBtn, more);
+}
+function formPicker(op) {
+  const raw = S.voice.get("vForm", op);
+  return h("div", { class: "seg forms", role: "group", "aria-label": "Spectral form", "data-id": "vForm", "data-op": op },
+    WAVES.map((w, i) => h("button", { type: "button", class: i === raw ? "on" : "", "data-v": i, "aria-pressed": i === raw ? "true" : "false" }, w)));
 }
 
-function groupControls(g) { return grid(...COMMON.filter(p => p.group === g).map(p => control(p.id))); }
+function groupKnobs(g, color, size = "md") { return row(...COMMON.filter(p => p.group === g).map(p => control(p.id, 0, { color, size }))); }
 function renderCommon() {
+  const peg = COMMON.filter(p => p.group === "Pitch EG" && !/^peg[LT]\d$/.test(p.id));
+  const feg = COMMON.filter(p => p.group === "Filter EG" && !/^feg[LT]\d$/.test(p.id));
   return h("div", { class: "cols" },
-    section("Pitch EG", pegGraph(), groupControls("Pitch EG")),
-    section("LFO", groupControls("LFO")),
-    section("Filter", h("p", { class: "hint" }, "The voice filter only acts when the performance part's Filter switch is on (set on the FS1R: EDIT > PART > Filter Sw)."), groupControls("Filter")),
-    section("Filter EG", fegGraph(), groupControls("Filter EG")),
-    section("Carrier level correction", h("p", { class: "hint" }, "Attenuates carriers. Useful when many parallel carriers clip."), groupControls("Levels")));
+    card("pitch EG", COLORS.env, egEditor("peg"),
+      h("div", { class: "krow eight" }, ["pegL0", "pegL1", "pegL2", "pegL3", "pegL4", "pegT1", "pegT2", "pegT3", "pegT4"].map(id => control(id, 0, { size: "xs", color: COLORS.env, label: id.slice(3) }))),
+      row(...peg.map(p => control(p.id, 0, { size: "sm", color: COLORS.env })))),
+    card("lfo", COLORS.mod, groupKnobs("LFO", COLORS.mod, "sm")),
+    card("filter", COLORS.osc, h("p", { class: "dim" }, "Only acts when the part's Filter Sw is on (set on the FS1R: EDIT › PART › Filter Sw)."), groupKnobs("Filter", COLORS.osc, "sm")),
+    card("filter EG", COLORS.env, egEditor("feg"),
+      h("div", { class: "krow eight" }, ["fegL1", "fegL2", "fegL3", "fegL4", "fegT1", "fegT2", "fegT3", "fegT4"].map(id => control(id, 0, { size: "xs", color: COLORS.env, label: id.slice(3) }))),
+      row(...feg.map(p => control(p.id, 0, { size: "sm", color: COLORS.env })))),
+    card("carrier level correction", COLORS.lvl, h("p", { class: "dim" }, "Turns carriers down when many play at once and clip."), groupKnobs("Levels", COLORS.lvl, "sm")));
 }
 function renderKnobs() {
   const knob = name => {
     const k = name.toLowerCase(), rows = [];
-    for (let i = 1; i <= 5; i++) rows.push(h("div", { class: "knobrow" }, h("span", { class: "kn" }, i),
-      control(`${k}Ctl${i}Dest`, 0, { label: "Dest" }), control(`${k}Ctl${i}Uv`, 0, { label: "V/N" }), control(`${k}Ctl${i}Op`, 0, { label: "Op" }), control(`${k}Ctl${i}Depth`, 0, { label: "Depth" })));
-    return section(`${name} knob destinations`, h("p", { class: "hint" }, `What the FS1R's ${name.toUpperCase()} knob (and its MIDI CC) controls in this voice.`), ...rows);
+    for (let i = 1; i <= 5; i++) rows.push(h("div", { class: "knobrow" }, h("span", { class: "lcdnum" }, i),
+      control(`${k}Ctl${i}Dest`, 0, { label: "" }), control(`${k}Ctl${i}Uv`, 0, { label: "" }), control(`${k}Ctl${i}Op`, 0, { size: "xs", label: "op" }), control(`${k}Ctl${i}Depth`, 0, { size: "xs", label: "depth", color: COLORS.lvl })));
+    return card(`${name.toLowerCase()} knob`, COLORS.mod, h("p", { class: "dim" }, `What the FS1R's ${name.toUpperCase()} knob (and its MIDI controller) moves in this voice.`), ...rows);
   };
+  const fseq = h("div", { class: "fseqgrid" }, [...Array(8)].map((_, i) => h("div", { class: "fseqcol" }, h("span", { class: "lcdnum" }, i + 1), control(`fseqV${i + 1}`, 0, { label: "" }), control(`fseqU${i + 1}`, 0, { label: "" }))));
   return h("div", { class: "cols" }, knob("Formant"), knob("FM"),
-    section("Fseq switches", h("p", { class: "hint" }, "Ops switched on here follow the performance's formant sequence (Fseq)."), groupControls("Fseq")));
+    card("fseq switches", COLORS.env, h("p", { class: "dim" }, "Which operators follow the formant sequence (Fseq). Top row voiced, bottom row noise."), fseq));
 }
 
 // ------------------------------------------------------------------ render
@@ -429,6 +608,11 @@ function buildKeyboard() {
     held.delete(i); midi.noteOff(base() + 12 + i); $(`.key[data-i="${12 + i}"]`)?.classList.remove("down");
   });
 }
+function setKeyboard(on) {
+  S.kbd = on; store.set("fs1r.kbd", on);
+  $("#kbd").hidden = !on; $("#kbdtoggle").setAttribute("aria-pressed", on); $("#kbdtoggle").classList.toggle("on", on);
+  if (!on) midi.allNotesOff();
+}
 const octLabel = () => "C" + (2 + S.octave); // FS1R/Yamaha: MIDI 60 = C3
 
 // ------------------------------------------------------------------ chat
@@ -457,8 +641,9 @@ async function sendChat(text) {
 
 // ------------------------------------------------------------------ init
 function bind() {
-  $("#editor").addEventListener("input", onControlInput);
-  $("#editor").addEventListener("change", e => { if (e.target.tagName === "SELECT") onControlInput(e); onControlChange(e); });
+  bindKnobs($("#editor")); bindHints();
+  $("#hints").onclick = () => setHints(!S.hints);
+  $("#kbdtoggle").onclick = () => setKeyboard(!S.kbd);
   $$(".tabs button").forEach(b => b.addEventListener("click", () => { S.tab = b.dataset.tab; renderEditor(); }));
   $("#vname").addEventListener("change", e => { pushUndo(); S.voice.name = e.target.value; for (let i = 0; i < 10; i++) midi.sendVoiceByte(i, S.voice.d[i]); saveCurrent(); });
   $("#undo").onclick = undo; $("#redo").onclick = redo;
@@ -485,9 +670,9 @@ function bind() {
     catch (e) { status(e.message, "err"); }
   };
   $("#send").onclick = () => { if (!midi.ready) return status("Connect MIDI first.", "err"); midi.sendVoiceToPart(S.voice); status(`Sent "${S.voice.name}" to part ${midi.part + 1} (edit buffer).`, "ok"); };
-  $("#write").onclick = () => {
+  $("#write").onclick = async () => {
     if (!midi.ready) return status("Connect MIDI first.", "err");
-    const n = prompt("Write this voice to which internal slot (1-128)? This overwrites the slot on the FS1R.");
+    const n = await askText("Write to internal slot", "", "Slot 1-128. This overwrites that voice on the FS1R.");
     const slot = parseInt(n, 10); if (!(slot >= 1 && slot <= 128)) return;
     midi.writeVoiceToInternal(S.voice, slot - 1); status(`Wrote "${S.voice.name}" to internal voice ${slot}. (Memory protect must be off.)`, "ok");
   };
@@ -495,8 +680,8 @@ function bind() {
   $("#panic").onclick = () => { midi.allNotesOff(); for (let n = 0; n < 128; n++) midi.noteOff(n); };
 
   $("#libsearch").addEventListener("input", e => { S.libFilter = e.target.value; renderLibrary(); });
-  $("#libsave").onclick = () => {
-    const tags = prompt(`Save "${S.voice.name}" to the library. Tags (optional, e.g. "brass, warm"):`, "");
+  $("#libsave").onclick = async () => {
+    const tags = await askText(`Save "${S.voice.name}" to the library`, "", 'Tags (optional), e.g. "brass, warm"');
     if (tags === null) return;
     addToLib(S.voice, { tags }); S.selectedLib = 0; saveLib(); renderLibrary(); status("Saved to library.", "ok");
   };
@@ -527,6 +712,6 @@ function bind() {
   $("#octup").onclick = () => { S.octave = Math.min(3, S.octave + 1); $("#oct").textContent = octLabel(); };
 }
 
-bind(); buildKeyboard(); renderAll();
+bind(); buildKeyboard(); renderAll(); setHints(S.hints); setKeyboard(S.kbd);
 if (!midi.supported) status("This browser has no Web MIDI. Open the editor in Chrome or Edge on a computer to talk to the FS1R. Editing, library and AI still work.", "err");
 else navigator.permissions?.query({ name: "midi", sysex: true }).then(p => { if (p.state === "granted") $("#connect").click(); }).catch(() => {});

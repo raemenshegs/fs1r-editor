@@ -12,13 +12,23 @@
     "dist:mac": "npm run build:web && electron-builder --mac"
   },
   "devDependencies": {
+    "@fontsource/jost": "^5.3.0",
+    "@fontsource/vt323": "^5.3.0",
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },
   "build": {
     "appId": "com.fs1r-editor.app",
     "productName": "FS1R Editor",
-    "files": ["electron/**", "dist/fs1r-editor.html"],
-    "mac": { "category": "public.app-category.music", "target": ["dmg"] }
+    "files": [
+      "electron/**",
+      "dist/fs1r-editor.html"
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [
+        "dmg"
+      ]
+    }
   }
 }
