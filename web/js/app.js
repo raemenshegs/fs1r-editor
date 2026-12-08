@@ -459,22 +459,20 @@ function renderOperator() {
     h("div", { class: "lcd small" }, h("span", { class: "big", "data-ufreq": op }, v.uFreqText(op)), h("span", { class: "sub" }, "noise centre")),
     control("uMode", op, { label: "" }));
 
-  const envKnobs = [..."1234"].map(n => control("vL" + n, op, { size: "xs", color: COLORS.env, label: "L" + n }))
-    .concat([..."1234"].map(n => control("vT" + n, op, { size: "xs", color: COLORS.env, label: "T" + n })));
   const env = card("envelope", COLORS.env, h("span", { class: "dim right" }, "drag the points"),
-    egEditor("v", op), h("div", { class: "krow eight" }, envKnobs),
+    egEditor("v", op), egKnobs("v", op, COLORS.env),
     row(control("vHold", op, { size: "sm", color: COLORS.env }), control("vTimeScale", op, { size: "sm", color: COLORS.env })));
 
   const moreBtn = h("button", { class: "more", "aria-expanded": S.more, onclick: () => { S.more = !S.more; store.set("fs1r.more", S.more); renderEditor(); } },
     S.more ? "− less" : "+ more", h("span", { class: "dim" }, "  level scaling · sensitivity · freq EG · noise envelope"));
   const more = S.more ? h("div", { class: "cols" },
-    card("level scaling", COLORS.lvl, row(control("vBreak", op, { size: "sm", color: COLORS.lvl }), control("vLDepth", op, { size: "sm", color: COLORS.lvl }), control("vRDepth", op, { size: "sm", color: COLORS.lvl })),
-      control("vLCurve", op), control("vRCurve", op)),
+    card("level scaling", COLORS.lvl, row(control("vBreak", op, { size: "sm", color: COLORS.lvl, label: "break point" }), control("vLDepth", op, { size: "sm", color: COLORS.lvl, label: "left depth" }), control("vRDepth", op, { size: "sm", color: COLORS.lvl, label: "right depth" })),
+      control("vLCurve", op, { label: "left curve" }), control("vRCurve", op, { label: "right curve" })),
     card("sensitivity", COLORS.mod, row(...["vPms", "vAms", "vFms", "vFreqVel", "vFreqBias", "vBwBias", "vEgBias"].map(id => control(id, op, { size: "sm", color: COLORS.mod })))),
-    card("frequency EG · extras", COLORS.osc, row(...["vFegInit", "vFegAtkVal", "vFegAtkTime", "vFegDecTime", "vTranspose", "vNoteScale"].map(id => control(id, op, { size: "sm" }))),
+    card("frequency EG · extras", COLORS.osc, row(...["vFegInit", "vFegAtkVal", "vFegAtkTime", "vFegDecTime", "vTranspose", "vNoteScale"].map(id => control(id, op, { size: "sm", label: byId[id].label.replace(/^Freq EG /, "") }))),
       control("vKeySync", op), control("vFseqTrack", op, { select: true })),
     card("noise envelope & detail", COLORS.noise, egEditor("u", op),
-      h("div", { class: "krow eight" }, [..."1234"].map(n => control("uL" + n, op, { size: "xs", color: COLORS.noise, label: "L" + n })).concat([..."1234"].map(n => control("uT" + n, op, { size: "xs", color: COLORS.noise, label: "T" + n })))),
+      egKnobs("u", op, COLORS.noise),
       row(...["uFine", "uSkirt", "uTranspose", "uNoteScale", "uHold", "uTimeScale", "uVel", "uLevelKs", "uAms", "uFms", "uFreqVel", "uFreqBias", "uBwBias", "uEgBias", "uFegInit", "uFegAtkVal", "uFegAtkTime", "uFegDecTime"].map(id => control(id, op, { size: "sm", color: COLORS.noise }))))) : null;
 
   return h("div", { class: "oppage" }, head, h("div", { class: "opgrid" }, osc, lvl), env, moreBtn, more);
@@ -485,20 +483,36 @@ function formPicker(op) {
     WAVES.map((w, i) => h("button", { type: "button", class: i === raw ? "on" : "", "data-v": i, "aria-pressed": i === raw ? "true" : "false" }, w)));
 }
 
-function groupKnobs(g, color, size = "md") { return row(...COMMON.filter(p => p.group === g).map(p => control(p.id, 0, { color, size }))); }
+// FS1R EG: T1 attack to L1, T2 to L2, T3 to L3 (held while the key is down), T4 release to L4
+const EG_T = ["attack time", "decay 1 time", "decay 2 time", "release time"];
+const EG_L = ["attack level", "decay 1 level", "sustain level", "release level"];
+function egKnobs(prefix, op, color, startId) {
+  const o = prefix === "v" || prefix === "u" ? op : 0;
+  const cols = [];
+  if (startId) cols.push([null, control(startId, o, { size: "xs", color, label: "start level" })]);
+  for (let i = 0; i < 4; i++) cols.push([control(prefix + "T" + (i + 1), o, { size: "xs", color, label: EG_T[i] }), control(prefix + "L" + (i + 1), o, { size: "xs", color, label: EG_L[i] })]);
+  return h("div", { class: "egknobs", style: `grid-template-columns:repeat(${cols.length},minmax(0,1fr))` },
+    cols.map(c => c[0] || h("span")), cols.map(c => c[1]));
+}
+function groupKnobs(g, color, size = "md", strip = null) { return row(...COMMON.filter(p => p.group === g).map(p => control(p.id, 0, { color, size, label: strip ? p.label.replace(strip, "") : undefined }))); }
+function knobsFor(ids, color, size, strip) { return row(...ids.map(id => control(id, 0, { color, size, label: strip ? byId[id].label.replace(strip, "") : undefined }))); }
 function renderCommon() {
   const peg = COMMON.filter(p => p.group === "Pitch EG" && !/^peg[LT]\d$/.test(p.id));
   const feg = COMMON.filter(p => p.group === "Filter EG" && !/^feg[LT]\d$/.test(p.id));
   return h("div", { class: "cols" },
     card("pitch EG", COLORS.env, egEditor("peg"),
-      h("div", { class: "krow eight" }, ["pegL0", "pegL1", "pegL2", "pegL3", "pegL4", "pegT1", "pegT2", "pegT3", "pegT4"].map(id => control(id, 0, { size: "xs", color: COLORS.env, label: id.slice(3) }))),
-      row(...peg.map(p => control(p.id, 0, { size: "sm", color: COLORS.env })))),
-    card("lfo", COLORS.mod, groupKnobs("LFO", COLORS.mod, "sm")),
-    card("filter", COLORS.osc, h("p", { class: "dim" }, "Only acts when the part's Filter Sw is on (set on the FS1R: EDIT › PART › Filter Sw)."), groupKnobs("Filter", COLORS.osc, "sm")),
+      egKnobs("peg", 0, COLORS.env, "pegL0"),
+      row(...peg.sort((x, y) => !!x.list - !!y.list).map(p => control(p.id, 0, { size: "sm", color: COLORS.env, label: p.label.replace(/^Pitch EG /, "") })))),
+    card("lfo", COLORS.mod,
+      h("span", { class: "lbl block" }, "lfo 1 · vibrato, tremolo, formant wobble"), knobsFor(["lfo1Speed", "lfo1Delay", "lfo1Pmd", "lfo1Amd", "lfo1Fmd"], COLORS.mod, "sm", /^LFO1 /),
+      row(control("lfo1Wave", 0, { label: "wave", select: true }), control("lfo1Sync", 0, { label: "key sync" })),
+      h("span", { class: "lbl block" }, "lfo 2 · moves the filter"), knobsFor(["lfo2Speed"], COLORS.mod, "sm", /^LFO2 /),
+      row(control("lfo2Wave", 0, { label: "wave", select: true }), control("lfo2Phase", 0, { label: "phase" }), control("lfo2Sync", 0, { label: "key sync" }))),
+    card("filter", COLORS.osc, h("p", { class: "dim" }, "Only acts when the part's Filter Sw is on (set on the FS1R: EDIT › PART › Filter Sw)."), groupKnobs("Filter", COLORS.osc, "sm", /^Cutoff (?=LFO|Key)/)),
     card("filter EG", COLORS.env, egEditor("feg"),
-      h("div", { class: "krow eight" }, ["fegL1", "fegL2", "fegL3", "fegL4", "fegT1", "fegT2", "fegT3", "fegT4"].map(id => control(id, 0, { size: "xs", color: COLORS.env, label: id.slice(3) }))),
-      row(...feg.map(p => control(p.id, 0, { size: "sm", color: COLORS.env })))),
-    card("carrier level correction", COLORS.lvl, h("p", { class: "dim" }, "Turns carriers down when many play at once and clip."), groupKnobs("Levels", COLORS.lvl, "sm")));
+      egKnobs("feg", 0, COLORS.env),
+      row(...feg.map(p => control(p.id, 0, { size: "sm", color: COLORS.env, label: p.label.replace(/^(Filter )?EG /, "") })))),
+    card("carrier level correction", COLORS.lvl, h("p", { class: "dim" }, "Turns carriers down when many play at once and clip."), groupKnobs("Levels", COLORS.lvl, "sm", / Carrier Level Corr$/)));
 }
 function renderKnobs() {
   const knob = name => {

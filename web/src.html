@@ -81,7 +81,7 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 /* knobs */
 .krow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-start;margin:6px 0}
 .krow.eight{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px}
-.knob{--s:58px;display:flex;flex-direction:column;align-items:center;gap:1px;width:calc(var(--s) + 18px);cursor:ns-resize;touch-action:none;user-select:none;border-radius:10px;padding:2px 0}
+.knob{--s:58px;display:flex;flex-direction:column;align-items:center;gap:1px;width:max(72px,calc(var(--s) + 26px));cursor:ns-resize;touch-action:none;user-select:none;border-radius:10px;padding:2px 0}
 .knob.lg{--s:78px} .knob.sm{--s:46px} .knob.xs{--s:38px}
 .knob svg{width:var(--s);height:var(--s);display:block}
 .knob .kcap{fill:var(--knob)} .knob .ktrack{fill:none;stroke:var(--line);stroke-width:4;stroke-linecap:round}
@@ -90,6 +90,10 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 .knob.xs output,.knob.sm output{font-size:18px}
 .knob:hover .kcap,.knob.drag .kcap{fill:#383b41}
 .knob:focus-visible{outline-offset:0}
+/* knob labels wrap onto two lines instead of being cut off */
+.knob .lbl{white-space:normal;text-align:center;line-height:1.15;font-size:12px;overflow:visible;text-overflow:clip;overflow-wrap:break-word;margin-top:2px}
+.egknobs{display:grid;gap:2px 4px;justify-items:center;margin:6px 0}
+.egknobs .knob{width:100%;max-width:84px}
 .ctl{display:flex;flex-direction:column;gap:3px;margin:4px 0}
 .seg{display:inline-flex;border:1.5px solid var(--line);border-radius:18px;overflow:hidden;flex-wrap:wrap}
 .seg button{border:0;border-radius:0;padding:4px 12px;font-size:13.5px}
