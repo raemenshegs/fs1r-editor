@@ -4,7 +4,9 @@ const root = new URL("../", import.meta.url);
 const read = p => fs.readFileSync(new URL(p, root), "utf8");
 // Fonts are embedded so the app works offline (both SIL OFL 1.1)
 const fontFace = (family, file, weight) => {
-  const b = fs.readFileSync(new URL("node_modules/@fontsource/" + file, root)).toString("base64");
+  const f = new URL("node_modules/@fontsource/" + file, root);
+  if (!fs.existsSync(f)) { console.warn(`! Font ${family} ${weight} not installed. Run "npm install" (using fallback fonts for now).`); return ""; }
+  const b = fs.readFileSync(f).toString("base64");
   return `@font-face{font-family:${family};font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/woff2;base64,${b}) format("woff2")}`;
 };
 const fonts = [200, 300, 400, 500].map(w => fontFace("Jost", `jost/files/jost-latin-${w}-normal.woff2`, w))

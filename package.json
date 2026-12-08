@@ -8,7 +8,7 @@
   "scripts": {
     "build:web": "node tools/build-web.mjs",
     "test": "node tools/test-core.mjs",
-    "start": "npm run build:web && electron .",
+    "start": "npm install --no-audit --no-fund --silent && npm run build:web && electron .",
     "dist:mac": "npm run build:web && electron-builder --mac"
   },
   "devDependencies": {
