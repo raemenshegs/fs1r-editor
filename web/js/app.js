@@ -84,12 +84,12 @@ function aiApply(changes) {
         if (c.param === "noiseHz") {
           const [co, fi] = hzToCoarseFine(+c.value);
           setParam("uMode", op, 0); setParam("uCoarse", op, co); setParam("uFine", op, fi);
-          log.push({ text: `${opName(op)}noise freq ${before} → ${S.voice.uFreqText(op)}` });
+          log.push({ text: `${opName(op)}noise freq ${before} → ${S.voice.uFreqText(op)}`, id: "uCoarse", op });
         } else {
           const fixed = c.param === "fixedHz";
           const [co, fi] = fixed ? hzToCoarseFine(+c.value) : ratioToCoarseFine(+c.value);
           setParam("vMode", op, fixed ? 1 : 0); setParam("vCoarse", op, co); setParam("vFine", op, fi);
-          log.push({ text: `${opName(op)}freq ${before} → ${S.voice.opFreqText(op)}${fixed ? "" : " (ratio)"}` });
+          log.push({ text: `${opName(op)}freq ${before} → ${S.voice.opFreqText(op)}${fixed ? "" : " (ratio)"}`, id: "vCoarse", op });
         }
         continue;
       }
@@ -101,10 +101,11 @@ function aiApply(changes) {
       const before = S.voice.show(p.id, o);
       setParam(p.id, o, toRaw(p, c.value));
       const after = S.voice.show(p.id, o);
-      log.push({ text: `${p.scope === "op" ? opName(o) : ""}${p.label} ${before} → ${after}` });
+      log.push({ text: `${p.scope === "op" ? opName(o) : ""}${p.label} ${before} → ${after}`, id: p.id, op: o });
     } catch (e) { log.push({ text: "⚠ " + e.message, error: true }); }
   }
   renderEditor(); renderHeader();
+  setTimeout(() => log.forEach(l => l.id && flash(l.id, l.op, false)), 30);
   return log;
 }
 // ------------------------------------------------------------------ controls
@@ -242,6 +243,27 @@ function liveRefresh(id, op) {
     if ([...spec.L, ...spec.T, spec.start, spec.hold].includes(id)) $$(`.egwrap[data-eg="${kind}"]`).forEach(w => drawEg(w));
   }
   if (id === "algorithm" || id === "feedback" || id === "vLevel") { const a = $("#algo-svg"); if (a) a.replaceWith(algoSvg()); }
+}
+
+// ------------------------------------------------------------------ jump to a control
+const TAB_FOR_GROUP = { Voice: "overview", "Pitch EG": "common", LFO: "common", Filter: "common", "Filter EG": "common", Levels: "common", "Formant Knob": "knobs", "FM Knob": "knobs", Fseq: "knobs" };
+function controlEl(id, op) {
+  return $$(`#editor [data-id="${id}"][data-op="${op}"]`).find(el => el.classList.contains("knob") || el.classList.contains("seg") || el.tagName === "SELECT") || null;
+}
+function flash(id, op, scroll = true) {
+  const el = controlEl(id, op); if (!el) return false;
+  if (scroll) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 2200);
+  return true;
+}
+function reveal(id, op = 0) {
+  const p = byId[id]; if (!p) return;
+  if (p.scope === "op") { S.tab = "operator"; S.op = op; }
+  else S.tab = TAB_FOR_GROUP[p.group] || "overview";
+  renderEditor();
+  if (!controlEl(id, op) && p.scope === "op" && !S.more) { S.more = true; store.set("fs1r.more", true); renderEditor(); }
+  requestAnimationFrame(() => flash(id, op));
 }
 
 // ------------------------------------------------------------------ hover hints
@@ -652,7 +674,7 @@ async function sendChat(text) {
     await ai.send(text, ev => {
       if (ev.type === "status") { step = ev.text; tick(); }
       if (ev.type === "text") { chatMsg("ai", md(ev.text)); $("#chatlog").append(thinking); }
-      if (ev.type === "changes") { chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
+      if (ev.type === "changes") { chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => l.id ? `<li><button type="button" class="golink" data-go-id="${l.id}" data-go-op="${l.op}" title="Show this control">${esc(l.text)}</button></li>` : `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
     });
     status("Assistant done.", "ok");
   } catch (e) { chatMsg("error", esc(e.message)); status(e.message, "err"); }
@@ -721,6 +743,7 @@ function bind() {
   $("#exportone").onclick = () => exportSyx([S.voice], (S.voice.name || "voice").replace(/\W+/g, "_") + ".syx");
   $("#libfetch").onclick = fetchBank;
 
+  $("#chatlog").addEventListener("click", e => { const b = e.target.closest(".golink"); if (b) reveal(b.dataset.goId, +b.dataset.goOp); });
   $("#chatform").addEventListener("submit", e => { e.preventDefault(); if (S.chatBusy) ai.stop(); else sendChat($("#chatin").value); });
   $("#chatin").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat($("#chatin").value); } });
   $$("#chips button").forEach(b => b.onclick = () => sendChat(b.textContent));

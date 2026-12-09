@@ -165,6 +165,10 @@ table.ops .knob{width:auto;flex-direction:row;gap:6px}
 .msg.changes{background:var(--lcd);color:var(--lcd-ink);font-family:var(--lcdf);font-size:17px;line-height:1.25}
 .msg.changes b{font-family:var(--sans);font-weight:400;color:var(--ink);font-size:14px}
 .msg.changes ul,.msg.ai ul{margin:4px 0;padding-left:18px}
+.golink{border:0;border-radius:4px;padding:0 3px;margin:0 -3px;font:inherit;color:inherit;text-align:left;text-transform:none;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.golink:hover{background:#1d3a2c;color:#fff}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--warn);background:#3a2c10}100%{box-shadow:0 0 0 3px transparent;background:transparent}}
+.flash{animation:flash 2.2s ease-out}
 .msg li.err{color:var(--err)}
 .msg.error{background:#3a1d1d;color:#ffb4b4}
 .msg code{font-family:var(--lcdf);font-size:17px;background:var(--lcd);padding:0 4px;border-radius:3px}
