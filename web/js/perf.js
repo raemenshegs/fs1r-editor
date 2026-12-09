@@ -266,7 +266,11 @@ export class Performance {
   }
   get name() { return String.fromCharCode(...this.d.slice(0, 12)).replace(/\s+$/, ""); }
   set name(s) { s = (s || "").replace(/[^\x20-\x7e]/g, "?").padEnd(12, " ").slice(0, 12); for (let i = 0; i < 12; i++) this.d[i] = s.charCodeAt(i); }
-  param(id) { return PERF_INDEX[id] || fxParams(this, FX_KINDS.indexOf(id.slice(0, 3))).find(p => p.id === id); }
+  param(id) {
+    if (PERF_INDEX[id]) return PERF_INDEX[id];
+    const kind = FX_KINDS.indexOf(String(id).slice(0, 3));
+    return kind < 0 ? undefined : fxParams(this, kind).find(p => p.id === id);
+  }
   base(p, part) { return p.scope === "part" ? PART_BASE + part * PART_BYTES : 0; }
   get(id, part = 0) { const p = this.param(id); return rawGet(this.d, this.base(p, part), p); }
   // returns {hh, mm, ll, value} for a parameter change, or null if unchanged

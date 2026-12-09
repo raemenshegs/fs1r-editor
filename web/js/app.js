@@ -112,6 +112,36 @@ function afterLoad(send = S.autoSend) {
   if (send && midi.ready) midi.sendVoiceToPart(S.voice);
 }
 
+// The assistant sometimes uses a label ("Detune"), a bare word ("detune") or the wrong case for a parameter id.
+// Map those to the real id; if nothing fits, suggest the nearest ids so it can correct itself.
+const PSEUDO = ["ratio", "fixedHz", "noiseHz", "name"];
+function resolveParam(name, hasOp, hasPart) {
+  name = String(name || "").trim();
+  if (PSEUDO.includes(name) || byId[name] || src(name)) return name;
+  const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const n = norm(name);
+  const pseudo = PSEUDO.find(x => norm(x) === n); if (pseudo) return pseudo;
+  const pools = [Object.values(byId), Object.values(PERF_INDEX), FX_KINDS.flatMap((_, k) => fxParams(S.perf, k))];
+  const all = pools.flat();
+  // operator params first when an op number was given
+  const pref = hasOp ? "op" : hasPart ? "part" : null;
+  const ordered = pref ? [...all.filter(p => p.scope === pref), ...all.filter(p => p.scope !== pref)] : all;
+  for (const test of [p => norm(p.id) === n, p => norm(p.id) === "v" + n, p => norm(p.label) === n, p => norm(p.label) === n.replace(/^op\d*/, "")]) {
+    const hit = ordered.find(test); if (hit) return hit.id;
+  }
+  const near = all.map(p => p.id).filter(id => norm(id).includes(n) || n.includes(norm(id).replace(/^[vu]/, ""))).slice(0, 5);
+  throw new Error(`unknown parameter "${name}"${near.length ? ` — did you mean ${near.join(", ")}?` : ""}`);
+}
+// "Off"/"None"/"Bypass" for an effect type means its first entry (No Effect / Thru)
+function listIndex(p, v) {
+  const norm = x => String(x).toLowerCase().replace(/\s/g, "");
+  let i = p.list.findIndex(x => norm(x) === norm(v));
+  if (i < 0 && /^(off|none|noeffect|thru|through|bypass)$/.test(norm(v)) && /^(No Effect|Thru)$/.test(p.list[0])) i = 0;
+  if (i < 0) i = p.list.findIndex(x => norm(x).startsWith(norm(v)) || norm(v).startsWith(norm(x)));
+  if (i < 0) throw new Error(`${p.id}: "${v}" is not one of ${p.list.slice(0, 12).join(", ")}${p.list.length > 12 ? "…" : ""}`);
+  return i;
+}
+
 // AI tool: apply a list of {param, op, value}
 function aiApply(changes) {
   pushUndo();
@@ -119,6 +149,7 @@ function aiApply(changes) {
   const opName = op => op != null ? `Op${op + 1} ` : "";
   for (const c of changes) {
     try {
+      c.param = resolveParam(c.param, c.op != null, c.part != null);
       const op = c.op != null ? c.op - 1 : null;
       if (c.param === "ratio" || c.param === "fixedHz" || c.param === "noiseHz") {
         if (op == null || op < 0 || op > 7) throw new Error(`${c.param} needs op 1-8`);
@@ -144,7 +175,7 @@ function aiApply(changes) {
         if (part < 0 || part > 3) throw new Error(`${c.param} needs part 1-4`);
         const before = S.perf.show(c.param, part);
         let v = c.value;
-        if (w.p.list && typeof v === "string") { const i = w.p.list.findIndex(x => x.toLowerCase().replace(/\s/g, "") === v.toLowerCase().replace(/\s/g, "")); if (i < 0) throw new Error(`${c.param}: "${v}" is not one of ${w.p.list.slice(0, 10).join(", ")}…`); v = i; }
+        if (w.p.list && typeof v === "string" && !/^-?\d+$/.test(v)) v = listIndex(w.p, v);
         else { v = Number(v); if (!Number.isFinite(v)) throw new Error(`${c.param}: value must be a number`); if (w.p.oneBased) v -= 1; if (w.p.center !== undefined) v += w.p.center; }
         setParam(c.param, part, v);
         log.push({ text: `${w.p.scope === "part" ? `Part ${part + 1} ` : ""}${w.p.label} ${before} → ${S.perf.show(c.param, part)}`, id: c.param, op: part });
@@ -154,7 +185,8 @@ function aiApply(changes) {
       if (p.scope === "op" && (op == null || op < 0 || op > 7)) throw new Error(`${c.param} needs op 1-8`);
       const o = p.scope === "op" ? op : 0;
       const before = S.voice.show(p.id, o);
-      setParam(p.id, o, toRaw(p, c.value));
+      const val = p.list && typeof c.value === "string" && !/^-?\d+$/.test(c.value) ? p.list[listIndex(p, c.value)] : c.value;
+      setParam(p.id, o, toRaw(p, val));
       const after = S.voice.show(p.id, o);
       log.push({ text: `${p.scope === "op" ? opName(o) : ""}${p.label} ${before} → ${after}`, id: p.id, op: o });
     } catch (e) { log.push({ text: "⚠ " + e.message, error: true }); }
