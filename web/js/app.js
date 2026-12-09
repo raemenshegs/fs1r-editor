@@ -894,36 +894,54 @@ function panelKnob(i, steps) {
 }
 function buildPanel() {
   const P = $("#panel");
-  const btn = (label, title, fn, cls = "") => h("button", { type: "button", class: "pbtn " + cls, title, "data-hint": title, "data-hint-title": label, onclick: fn }, label);
-  const knob = (i) => {
-    const k = h("div", { class: "pknob", role: "slider", tabindex: 0, "data-i": i, "aria-label": `Panel knob ${i + 1}` }, h("div", { class: "pind" }));
+  // one grid cell: a label above one or two buttons (as on the mockup / the hardware)
+  const cell = (label, keys, blue = false) => h("div", { class: "pcell2" }, h("span", { class: "plab" + (blue ? " blue" : "") }, label), h("div", { class: "pair" }, keys));
+  const key = (text, title, fn, cls = "", short = "") => h("button", { type: "button", class: "pbtn " + cls, title, "aria-label": title, "data-short": short, "data-hint": title, "data-hint-title": text || short, onclick: fn }, text);
+  const dragKnob = (cls, onStep, pxPerStep) => {
+    const k = h("div", { class: cls, role: "slider", tabindex: 0 }, h("div", { class: "pind" }));
     let y = null;
     k.addEventListener("pointerdown", e => { e.preventDefault(); k.setPointerCapture(e.pointerId); y = e.clientY; S._dragUndo = false; });
-    k.addEventListener("pointermove", e => { if (y == null) return; const st = Math.trunc((y - e.clientY) / (i === 3 || S.knobMode !== "edit" ? 4 : 18)); if (st) { y -= st * (i === 3 || S.knobMode !== "edit" ? 4 : 18); panelKnob(i, st); k.style.setProperty("--rot", ((parseFloat(k.style.getPropertyValue("--rot")) || 0) + st * 6) + "deg"); } });
-    const end = () => { y = null; S.lcdOverride = null; endChange(S.last?.id); };
+    k.addEventListener("pointermove", e => { if (y == null) return; const px = pxPerStep(), st = Math.trunc((y - e.clientY) / px); if (st) { y -= st * px; onStep(st); k.style.setProperty("--rot", ((parseFloat(k.style.getPropertyValue("--rot")) || 0) + st * 6) + "deg"); } });
+    const end = () => { if (y == null) return; y = null; S.lcdOverride = null; endChange(S.last?.id); };
     k.addEventListener("pointerup", end); k.addEventListener("pointercancel", end);
-    k.addEventListener("keydown", e => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); panelKnob(i, d); endChange(S.last?.id); } });
+    k.addEventListener("keydown", e => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); onStep(d); endChange(S.last?.id); } });
     return k;
   };
+  const vol = dragKnob("pknob vol", st => change("pVolume", 0, getVal("pVolume") + st), () => 4);
+  vol.setAttribute("aria-label", "Volume (performance volume)"); vol.dataset.hint = "Performance volume."; vol.dataset.hintTitle = "volume";
   const tops = ["attack", "release", "formant", "fm"], bots = ["part/op", "group", "cursor", "value"];
+  const knobs = [0, 1, 2, 3].map(i => {
+    const k = dragKnob("pknob big", st => panelKnob(i, st), () => (i === 3 || S.knobMode !== "edit" ? 4 : 18));
+    k.setAttribute("aria-label", `Panel knob ${i + 1}`);
+    return h("div", { class: "pk" }, h("span", { class: "ptop", "data-k": i }, tops[i]), k, h("span", { class: "pbot", "data-k": i }, `${i + 1} · ${bots[i]}`));
+  });
+  const voice = () => modeOf(S.tab) === "voice";
   P.replaceChildren(
-    h("div", { class: "pmain" },
-      h("div", { class: "plcd", "data-hint": "Shows the mode, the page, and the last control you touched with its value.", "data-hint-title": "lcd" },
-        h("div", { class: "l1" }, h("span", { id: "lcd1" }), h("span", { id: "lcdPart" })),
-        h("div", { class: "l2", id: "lcdPage" }),
-        h("div", { class: "l3" }, h("span", { id: "lcdParam" }), h("span", { id: "lcdVal" })),
+    h("div", { class: "pcard" },
+      h("div", { class: "pvol" }, vol, h("span", { class: "plab" }, "volume")),
+      h("div", { class: "plcdwrap" },
+        h("div", { class: "plcd", "data-hint": "Shows the mode, the page, and the last control you touched with its value.", "data-hint-title": "lcd" },
+          h("div", { class: "l1" }, h("span", { id: "lcd1" }), h("span", { id: "lcdPart" })),
+          h("div", { class: "l2", id: "lcdPage" }),
+          h("div", { class: "l3" }, h("span", { id: "lcdParam" }), h("span", { id: "lcdVal" }))),
         h("div", { class: "picons" }, PANEL_ICONS.map(n => h("span", { "data-icon": n }, n)))),
-      h("div", { class: "pbtns" },
-        h("div", { class: "pcol" }, h("span", { class: "plab" }, "play"), btn("play", "Back to the voice overview", () => { S.tab = "overview"; renderEditor(); }, "lamp"), h("span", { class: "plab" }, "util"), btn("util", "System settings (UTIL)", () => goMode("util"), "lamp mode-util"), h("span", { class: "plab" }, "search"), btn("search", "Search the library", () => { document.body.dataset.pane = "lib"; $("#libsearch").focus(); }, "lamp")),
-        h("div", { class: "pcol edit" }, h("span", { class: "plab blue" }, "edit"), btn("perform", "EDIT PERFORM: parts, controllers, Fseq", () => goMode("perform"), "lamp mode-perform"), btn("effect", "EDIT EFFECT: reverb, variation, insertion, EQ", () => goMode("effect"), "lamp mode-effect"), btn("voice", "EDIT VOICE: the voice editor", () => goMode("voice"), "lamp mode-voice")),
-        h("div", { class: "pcol" }, h("span", { class: "plab" }, "mute/solo"), btn("m/s", "In voice edit: mute the selected operator", () => { if (modeOf(S.tab) !== "voice") { status("Mute/solo works on operators in voice edit.", "err"); return; } S.muted.has(S.op) ? S.muted.delete(S.op) : S.muted.add(S.op); applyMutes(); renderEditor(); }), h("span", { class: "plab" }, "enter"), btn("ent", "Open what's selected", () => { if (S.tab === "overview") { S.tab = "operator"; renderEditor(); } }), h("span", { class: "plab" }, "exit"), btn("exit", "Back to the voice overview", () => { S.tab = "overview"; renderEditor(); })),
-        h("div", { class: "pcol" }, h("span", { class: "plab" }, "part"), h("div", { class: "pair" }, btn("−", "Previous part (operator in voice edit)", () => partOrOp(-1)), btn("+", "Next part (operator in voice edit)", () => partOrOp(1))),
-          h("span", { class: "plab" }, "cursor"), h("div", { class: "pair" }, btn("◀", "Previous page", () => cursor(-1)), btn("▶", "Next page", () => cursor(1))),
-          h("span", { class: "plab" }, "value"), h("div", { class: "pair" }, btn("−", "Lower the value on the LCD", () => { nudgeLast(-1); endChange(S.last?.id); }), btn("+", "Raise the value on the LCD", () => { nudgeLast(1); endChange(S.last?.id); })))),
+      h("div", { class: "pgrid" },
+        cell("play", [key("", "PLAY: back to the voice overview", () => { S.tab = "overview"; renderEditor(); }, "lamp", "play")]),
+        cell("edit perform", [key("", "EDIT PERFORM: parts, controllers, Fseq", () => goMode("perform"), "lamp mode-perform", "perform")], true),
+        cell("mute / solo", [key("m/s", "Mute the selected operator (voice edit)", () => { if (!voice()) { status("Mute/solo works on operators in voice edit.", "err"); return; } S.muted.has(S.op) ? S.muted.delete(S.op) : S.muted.add(S.op); applyMutes(); renderEditor(); })]),
+        cell("part · all", [key("−", "Previous part (operator in voice edit)", () => partOrOp(-1)), key("+", "Next part (operator in voice edit)", () => partOrOp(1))]),
+        cell("util", [key("", "UTIL: system settings", () => goMode("util"), "lamp mode-util", "util")]),
+        cell("edit effect", [key("", "EDIT EFFECT: reverb, variation, insertion, EQ", () => goMode("effect"), "lamp mode-effect", "effect")], true),
+        cell("enter", [key("ent", "Open what's selected", () => { if (S.tab === "overview") { S.tab = "operator"; renderEditor(); } })]),
+        cell("cursor", [key("◀", "Previous page", () => cursor(-1)), key("▶", "Next page", () => cursor(1))]),
+        cell("search", [key("", "SEARCH: the library search box", () => { document.body.dataset.pane = "lib"; $("#libsearch").focus(); }, "lamp", "search")]),
+        cell("edit voice", [key("", "EDIT VOICE: the voice editor", () => goMode("voice"), "lamp mode-voice", "voice")], true),
+        cell("exit", [key("exit", "Back to the voice overview", () => { S.tab = "overview"; renderEditor(); })]),
+        cell("value", [key("−", "Lower the value on the LCD", () => { nudgeLast(-1); endChange(S.last?.id); }), key("+", "Raise the value on the LCD", () => { nudgeLast(1); endChange(S.last?.id); })])),
       h("div", { class: "pleds" },
-        h("button", { type: "button", class: "pled", id: "ledTone", title: "Knobs play the sound: attack, release, formant, FM (current part)", "data-hint": "Top light: the knobs become ATTACK, RELEASE, FORMANT and FM for the current part, like the hardware.", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "tone" ? "edit" : "tone"; updatePanel(); } }),
-        h("button", { type: "button", class: "pled", id: "ledAssign", title: "Knobs send KN1–KN4", "data-hint": "Bottom light: the knobs send the assignable controls KN1–KN4 (their CC numbers are on the UTIL page).", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "assign" ? "edit" : "assign"; updatePanel(); } })),
-      h("div", { class: "pknobs" }, [0, 1, 2, 3].map(i => h("div", { class: "pk" }, h("span", { class: "ptop", "data-k": i }, tops[i]), knob(i), h("span", { class: "pbot", "data-k": i }, `${i + 1} · ${bots[i]}`))))),
+        h("button", { type: "button", class: "pled", id: "ledTone", "aria-label": "Knobs: attack, release, formant, FM", "data-hint": "Top light: the knobs become ATTACK, RELEASE, FORMANT and FM for the current part, like the hardware.", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "tone" ? "edit" : "tone"; updatePanel(); } }),
+        h("button", { type: "button", class: "pled", id: "ledAssign", "aria-label": "Knobs: KN1 to KN4", "data-hint": "Bottom light: the knobs send the assignable controls KN1–KN4 (their CC numbers are on the UTIL page).", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "assign" ? "edit" : "assign"; updatePanel(); } })),
+      h("div", { class: "pknobs" }, knobs)),
     h("button", { type: "button", id: "panelToggle", class: "icon", title: "Collapse or expand the front panel", "aria-label": "Collapse or expand the front panel", onclick: () => setPanel(!S.panel) }, "▴"));
 }
 function setPanel(open) { S.panel = open; store.set("fs1r.panel", open); $("#panel").classList.toggle("collapsed", !open); $("#panelToggle").textContent = open ? "▴" : "▾"; }
@@ -941,6 +959,7 @@ function updatePanel() {
   const lit = { PART: mode === "perform", MIDI: mode === "util", "BANK/PGM": S.tab === "parts", VOL: S.tab === "parts", PAN: S.tab === "parts", FLT: S.tab === "common", REV: S.tab === "reverb", VAR: S.tab === "variation", INS: S.tab === "insertion", KEY: S.knobMode !== "edit" };
   $$("[data-icon]").forEach(e => e.classList.toggle("on", !!lit[e.dataset.icon]));
   for (const m of Object.keys(MODES)) $$(".mode-" + m).forEach(b => b.classList.toggle("on", m === mode));
+  const vk = $(".pknob.vol"); if (vk) vk.style.setProperty("--rot", (S.perf.get("pVolume") / 127 * 270 - 135) + "deg");
   $("#ledTone").classList.toggle("on", S.knobMode === "tone"); $("#ledAssign").classList.toggle("on", S.knobMode === "assign");
   $$(".ptop").forEach(e => { e.classList.toggle("on", S.knobMode !== "edit"); e.textContent = S.knobMode === "assign" ? "kn" + (+e.dataset.k + 1) : ["attack", "release", "formant", "fm"][+e.dataset.k]; });
   $$(".pbot").forEach(e => e.classList.toggle("on", S.knobMode === "edit"));
