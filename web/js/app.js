@@ -639,18 +639,25 @@ function md(s) {
 }
 function chatMsg(kind, html) { const el = h("div", { class: "msg " + kind }); el.innerHTML = html; $("#chatlog").append(el); el.scrollIntoView({ block: "end" }); return el; }
 async function sendChat(text) {
-  text = text.trim(); if (!text) return;
+  text = text.trim(); if (!text || S.chatBusy) return;
   $("#chatin").value = ""; $("#chips").hidden = true;
   chatMsg("user", esc(text));
-  const thinking = chatMsg("ai thinking", "Thinking…");
-  $("#chatsend").disabled = true;
+  const thinking = chatMsg("ai thinking", "");
+  const t0 = Date.now(); let step = "asking Claude";
+  const tick = () => { thinking.textContent = `${step}… ${Math.round((Date.now() - t0) / 1000)}s`; };
+  tick(); const timer = setInterval(tick, 1000);
+  S.chatBusy = true; $("#chatsend").textContent = "stop"; $("#chatsend").classList.remove("primary");
+  status("Assistant is working…");
   try {
     await ai.send(text, ev => {
-      if (ev.type === "text") chatMsg("ai", md(ev.text));
-      if (ev.type === "changes") chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>");
+      if (ev.type === "status") { step = ev.text; tick(); }
+      if (ev.type === "text") { chatMsg("ai", md(ev.text)); $("#chatlog").append(thinking); }
+      if (ev.type === "changes") { chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
     });
-  } catch (e) { chatMsg("error", esc(e.message)); }
-  thinking.remove(); $("#chatsend").disabled = false;
+    status("Assistant done.", "ok");
+  } catch (e) { chatMsg("error", esc(e.message)); status(e.message, "err"); }
+  clearInterval(timer); thinking.remove();
+  S.chatBusy = false; $("#chatsend").textContent = "send"; $("#chatsend").classList.add("primary");
 }
 
 // ------------------------------------------------------------------ init
@@ -714,7 +721,7 @@ function bind() {
   $("#exportone").onclick = () => exportSyx([S.voice], (S.voice.name || "voice").replace(/\W+/g, "_") + ".syx");
   $("#libfetch").onclick = fetchBank;
 
-  $("#chatform").addEventListener("submit", e => { e.preventDefault(); sendChat($("#chatin").value); });
+  $("#chatform").addEventListener("submit", e => { e.preventDefault(); if (S.chatBusy) ai.stop(); else sendChat($("#chatin").value); });
   $("#chatin").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat($("#chatin").value); } });
   $$("#chips button").forEach(b => b.onclick = () => sendChat(b.textContent));
   $("#aisettings").onclick = () => { const d = $("#aidlg"); $("#apikey").value = ai.apiKey; $("#model").value = ai.model; d.showModal(); };

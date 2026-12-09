@@ -114,10 +114,24 @@ export class Assistant {
       throw e;
     }
   }
+  stop() { this._stopped = true; if (this._abort) this._abort(); }
   async call() {
     if (!this._sys) this._sys = systemPrompt();
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
+    // Each request gets 2 minutes; Stop aborts it immediately
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort("timeout"), 120000);
+    this._abort = () => ctl.abort("stopped");
+    let res;
+    try { res = await this._fetch(ctl.signal); }
+    catch (e) {
+      if (ctl.signal.aborted) throw new Error(ctl.signal.reason === "timeout" ? "No answer from Claude after 2 minutes. Check your internet connection and try again." : "Stopped.");
+      throw new Error("Couldn't reach Claude (" + (e.message || "network error") + "). Check your internet connection.");
+    } finally { clearTimeout(timer); this._abort = null; }
+    return this._read(res);
+  }
+  _fetch(signal) {
+    return fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal,
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
@@ -134,6 +148,8 @@ export class Assistant {
         messages: this.messages,
       }),
     });
+  }
+  async _read(res) {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) { const e = new Error(j.error?.message || `API error ${res.status}`); e.status = res.status; throw e; }
     return j;
@@ -141,6 +157,13 @@ export class Assistant {
 
   // Send a user message; onEvent({type:'text'|'changes'|'error', ...}) for UI updates
   async send(text, onEvent) {
+    // On stop or error, roll the history back so the next message starts clean
+    const mark = this.messages.length;
+    this._stopped = false;
+    try { await this._send(text, onEvent); }
+    catch (e) { this.messages.length = mark; throw e; }
+  }
+  async _send(text, onEvent) {
     if (!this.apiKey) throw new Error("Add your Anthropic API key in AI settings first.");
     // The live patch travels with each user message, so the system prompt never changes
     this.messages.push({ role: "user", content: [
@@ -148,6 +171,8 @@ export class Assistant {
       { type: "text", text },
     ] });
     for (let turn = 0; turn < 8; turn++) {
+      if (this._stopped) throw new Error("Stopped.");
+      onEvent({ type: "status", text: turn ? "working on the next step" : "asking Claude" });
       const r = await this.callSafe();
       this.messages.push({ role: "assistant", content: r.content });
       for (const b of r.content) if (b.type === "text" && b.text.trim()) onEvent({ type: "text", text: b.text });
