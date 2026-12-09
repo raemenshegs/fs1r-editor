@@ -70,6 +70,12 @@ export class FS1RMidi {
     });
   }
   requestPartVoice() { return this.request(0x40 + this.part, 0, 0); }
+  requestPerformance() { return this.request(0x10, 0, 0); }
+  requestSystem() { return this.request(0x00, 0, 0); }
+  sendPerformance(perf) { this.send(perf.toBulk(this.deviceId)); }
+  // A performance / part / system parameter change ({hh, mm, ll, value} from the model)
+  sendChange(c) { if (c) this.paramChange(c.hh, c.mm, c.ll, c.value); }
+  cc(num, value) { this.send([0xB0 | this.channel, num & 127, value & 127]); }
   requestInternalVoice(n) { return this.request(0x51, 0, n); }
 
   _recv(data) {

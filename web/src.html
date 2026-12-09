@@ -17,7 +17,7 @@
 }
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);height:100vh;display:grid;grid-template-rows:auto 1fr auto auto auto;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--ink);height:100vh;display:grid;grid-template-rows:auto auto 1fr auto auto auto;overflow:hidden}
 button,select,input,textarea{font:inherit;color:inherit}
 button{background:transparent;border:1.5px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer;text-transform:lowercase;font-weight:400}
 button:hover:not(:disabled){border-color:var(--dim)}
@@ -58,6 +58,61 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 .libitem:hover .del{visibility:visible}
 .tabs{display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tabs button.on{background:var(--ink);color:var(--bg)}
+#modes{display:flex;gap:0;border:1.5px solid var(--line);border-radius:20px;overflow:hidden;margin-right:8px}
+#modes button{border:0;border-radius:0;padding:5px 14px}
+#pages{display:flex;gap:6px;flex-wrap:wrap}
+
+/* front panel banner */
+#panel{position:relative;display:flex;align-items:stretch;gap:10px;padding:10px 44px 10px 16px;border-bottom:1px solid var(--line);background:#16171a;user-select:none}
+.pmain{display:flex;align-items:center;gap:16px;flex:1;flex-wrap:wrap}
+.plcd{background:var(--lcd);border-radius:10px;padding:8px 12px;font-family:var(--lcdf);color:var(--lcd-ink);width:320px;flex:none}
+.plcd .l1,.plcd .l3{display:flex;justify-content:space-between;gap:10px}
+.plcd .l1{font-size:23px;line-height:1} .plcd .l2{font-size:18px;color:var(--lcd-dim);line-height:1.1}
+.plcd .l3{font-size:26px;line-height:1.05} #lcdVal{color:var(--warn)}
+#lcdParam{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picons{display:flex;justify-content:space-between;font-family:var(--sans);font-size:10px;color:#3d3f44;margin-top:4px;letter-spacing:.03em}
+.picons .on{color:var(--lcd-ink)}
+.pbtns{display:flex;gap:10px}
+.pcol{display:grid;grid-template-rows:repeat(6,auto);justify-items:center;align-content:center;gap:2px}
+.pcol.edit{grid-template-rows:auto repeat(3,auto);gap:6px}
+.plab{font-size:11px;color:var(--dim);text-transform:lowercase} .plab.blue{color:var(--c-osc)}
+.pbtn{min-width:44px;height:28px;padding:0 8px;border-radius:8px;font-size:12.5px;background:var(--knob);border-color:#3a3d43}
+.pbtn.lamp.on{background:var(--warn);border-color:var(--warn);color:#111}
+.pair{display:flex;gap:4px} .pair .pbtn{min-width:34px}
+.pleds{display:flex;flex-direction:column;justify-content:space-around;gap:18px}
+.pled{width:20px;height:20px;border-radius:50%;padding:0;border:2px solid var(--warn);background:transparent}
+.pled.on{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.pknobs{display:flex;gap:10px}
+.pk{display:flex;flex-direction:column;align-items:center;gap:4px;width:78px}
+.ptop{font-size:12.5px;color:#55575c;text-transform:lowercase} .ptop.on{color:var(--warn)}
+.pbot{font-size:11.5px;padding:1px 6px;border-radius:6px;color:#55575c;text-transform:lowercase;white-space:nowrap} .pbot.on{background:#2f6fd6;color:#fff}
+.pknob{--rot:0deg;width:50px;height:50px;border-radius:50%;background:var(--knob);border:2px solid #3a3d43;position:relative;cursor:ns-resize;touch-action:none;box-shadow:inset 0 -5px 8px #0006}
+.pknob .pind{position:absolute;left:23px;top:4px;width:3px;height:17px;background:var(--ink);border-radius:2px;transform-origin:1.5px 21px;transform:rotate(var(--rot))}
+#panelToggle{position:absolute;right:8px;top:8px}
+/* collapsed: just the LCD and the most-used buttons on one slim row */
+#panel.collapsed{padding-top:6px;padding-bottom:6px}
+#panel.collapsed .plcd{display:flex;align-items:baseline;gap:12px;width:auto;padding:4px 12px}
+#panel.collapsed .plcd .l2,#panel.collapsed .picons,#panel.collapsed .pleds,#panel.collapsed .pknobs,#panel.collapsed .plab{display:none}
+#panel.collapsed .plcd .l1,#panel.collapsed .plcd .l3{font-size:20px}
+#panel.collapsed .pcol,#panel.collapsed .pcol.edit{display:flex;gap:4px;grid-template-rows:none}
+#panel.collapsed .pbtn{height:26px}
+#panel.collapsed .pcol:last-child .plab{display:inline;align-self:center;margin-left:6px}
+
+/* performance pages */
+.pmatrix{display:grid;gap:2px}
+.prow{display:grid;grid-template-columns:130px repeat(4,minmax(0,1fr));align-items:center;gap:6px;padding:2px 0;border-top:1px solid #26282c}
+.prow.head{border-top:0}
+.plabel{font-size:13px;color:var(--dim)}
+.pcell{display:flex;justify-content:center;border-radius:8px;padding:2px 0}
+.pcell.on{background:#1a2a24}
+.pcell .knob{flex-direction:row;width:auto;gap:6px}
+.pcell select{max-width:100%}
+.parthead{display:flex;flex-direction:column;align-items:center;gap:0;border-radius:10px;padding:4px 6px;line-height:1.1}
+.parthead.on{background:#1a2a24;border-color:var(--c-env);color:var(--ink)}
+.tgls{display:flex;flex-wrap:wrap;gap:4px}
+.tgl{padding:2px 9px;font-size:12.5px;border-radius:8px}
+.tgl.on{background:var(--c-lfo);border-color:var(--c-lfo);color:#14081f}
+.warnline{background:#2e2410;color:var(--warn);border-radius:10px;padding:8px 12px;font-size:13.5px}
 #editor{overflow:auto;padding:16px;flex:1}
 
 /* cards */
@@ -240,6 +295,7 @@ dialog h3{font-size:20px}
   <nav class="mobnav"><button data-pane="lib">library</button><button data-pane="edit" class="on">edit</button><button data-pane="chat">ai</button></nav>
 </header>
 
+<div id="panel" aria-label="Front panel"></div>
 <main>
   <aside>
     <div class="libtools">
@@ -255,11 +311,11 @@ dialog h3{font-size:20px}
   </aside>
 
   <section id="center">
-    <div class="tabs" role="tablist">
-      <button data-tab="overview" class="on">overview</button>
-      <button data-tab="operator">operator</button>
-      <button data-tab="common">pitch · lfo · filter</button>
-      <button data-tab="knobs">knobs · fseq</button>
+    <div class="tabs">
+      <div id="modes" role="group" aria-label="Mode">
+        <button data-mode="voice" class="on">voice</button><button data-mode="perform">perform</button><button data-mode="effect">effect</button><button data-mode="util">util</button>
+      </div>
+      <div id="pages" role="group" aria-label="Page"></div>
     </div>
     <div id="editor"></div>
   </section>
@@ -294,9 +350,9 @@ dialog h3{font-size:20px}
     <label for="apikey">Anthropic API key</label><input id="apikey" type="password" placeholder="sk-ant-…" autocomplete="off">
     <label for="model">Model</label>
     <select id="model">
-      <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (recommended)</option>
-      <option value="claude-opus-5-5">Claude Opus 5.5 (deepest, slower)</option>
-      <option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest, cheapest)</option>
+      <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest — good for most edits)</option>
+      <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (better sound design, costs more)</option>
+      <option value="claude-opus-5-5">Claude Opus 5.5 (most capable, costs the most)</option>
     </select>
     <p style="display:flex;flex-direction:row-reverse;gap:8px;justify-content:flex-start;margin-top:16px"><button id="aisave" value="ok" class="primary">save</button><button value="cancel">cancel</button></p>
   </form>

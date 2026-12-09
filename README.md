@@ -4,6 +4,8 @@ An editor, librarian and AI sound-design assistant for the Yamaha FS1R (FM + for
 
 - **Editor:** every voice parameter for all 8 operators (voiced and unvoiced), pitch EG, LFOs, filter, Formant/FM knob routing and Fseq switches. Edits are sent to the synth live.
 - **Controls:** drag knobs up/down (Shift = fine), scroll on them, use arrow keys, or double-click to type a value. Drag envelope points to set levels and times.
+- **Pages:** VOICE (overview, operator, pitch/LFO/filter, knobs/Fseq), PERFORM (4 parts, controllers, common/Fseq), EFFECT (reverb, variation, insertion, EQ) and UTIL (system). Fetch/Send act on whatever the current mode edits.
+- **Front panel:** a collapsible strip that works like the FS1R's own panel (LCD, mode buttons, PART, CURSOR, VALUE, ENTER/EXIT, and the four knobs in edit, tone or assign mode).
 - **Hints:** the `? hints` button explains whatever control you hover. The `keyboard` button shows or hides the on-screen keyboard.
 - **Algorithm view:** all 88 algorithms drawn from data, with carriers and modulators colour-coded and mute/solo per operator.
 - **Library:** save, tag and search voices; import and export `.syx`; fetch all 128 internal voices from the FS1R.
@@ -37,6 +39,8 @@ The voice filter only acts when the performance part's **Filter Sw** is on.
 ```
 web/src.html          page shell + CSS
 web/js/params.js      voice parameter map (from the FS1R Data List)
+web/js/perf.js        performance, part, effect and system parameters
+web/js/fxtables.js    effect type tables (converted from Edisyn)
 web/js/voice.js       voice model, bulk dump encode/decode, frequency helpers
 web/js/midi.js        Web MIDI: throttled parameter changes, dump requests, notes
 web/js/ai.js          Claude assistant: system prompt, patch summary, tools
@@ -54,7 +58,6 @@ The first version has been tested against a simulated FS1R only; it still needs 
 
 Next steps:
 - Store the library as files and the API key in the macOS Keychain.
-- Performance and effects editing.
 - Fseq editing.
 
 See `NOTICE` for credits. Fonts: Jost and VT323 (SIL Open Font License), embedded at build time.

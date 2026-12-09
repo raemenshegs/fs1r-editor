@@ -11,7 +11,7 @@ const fontFace = (family, file, weight) => {
 };
 const fonts = [200, 300, 400, 500].map(w => fontFace("Jost", `jost/files/jost-latin-${w}-normal.woff2`, w))
   .concat(fontFace("VT323", "vt323/files/vt323-latin-400-normal.woff2", 400)).join("\n");
-const order = ["freqtable.js", "algorithms.js", "initvoice.js", "params.js", "hints.js", "voice.js", "midi.js", "ai.js", "app.js"];
+const order = ["freqtable.js", "algorithms.js", "initvoice.js", "fxtables.js", "params.js", "perf.js", "hints.js", "voice.js", "midi.js", "ai.js", "app.js"];
 const parts = ["const KNOWLEDGE = " + JSON.stringify(read("web/knowledge/fs1r-sound-design.md")) + ";"];
 for (const f of order) {
   const s = read("web/js/" + f).replace(/^import .*?;\s*$/gm, "").replace(/^export\s+/gm, "");

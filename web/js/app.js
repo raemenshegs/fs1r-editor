@@ -31,19 +31,61 @@ const S = {
   autoSend: store.get("fs1r.autoSend", true),
   octave: 0,
   hints: store.get("fs1r.hints", true), more: store.get("fs1r.more", false), kbd: store.get("fs1r.kbd", true),
+  perf: (() => { const s = store.get("fs1r.perf", null); try { return s ? new Performance(unb64(s)) : new Performance(); } catch { return new Performance(); } })(),
+  sys: (() => { const s = store.get("fs1r.sys", null); try { return s ? new SystemSettings(unb64(s)) : null; } catch { return null; } })(),
+  panel: store.get("fs1r.panel", true), knobMode: "edit", last: null,
 };
+if (!S.sys) { S.sys = new SystemSettings(); for (const p of SYSTEM) S.sys.set(p.id, 0, p.center ?? (p.id.startsWith("sysCc") ? [16, 17, 18, 19, 20, 21, 22, 13, 4, 2, 80, 81][SYSTEM.filter(q => q.id.startsWith("sysCc")).indexOf(p)] : p.min)); S.sysFetched = false; } else S.sysFetched = true;
+// Which pages belong to which mode (the front panel's EDIT buttons switch mode; the tabs under them are its pages)
+const MODES = {
+  voice: { label: "voice", pages: [["overview", "overview"], ["operator", "operator"], ["common", "pitch · lfo · filter"], ["knobs", "knobs · fseq"]] },
+  perform: { label: "perform", pages: [["parts", "parts"], ["controllers", "controllers"], ["fseq", "common · fseq"]] },
+  effect: { label: "effect", pages: [["reverb", "reverb"], ["variation", "variation"], ["insertion", "insertion"], ["eq", "eq"]] },
+  util: { label: "util", pages: [["system", "system"]] },
+};
+const modeOf = tab => Object.keys(MODES).find(m => MODES[m].pages.some(p => p[0] === tab)) || "voice";
 const midi = new FS1RMidi();
-const ai = new Assistant(() => S.voice, aiApply, () => { pushUndo(); S.voice = Voice.init(); afterLoad(); }, n => { S.voice.name = n; renderAll(); saveCurrent(); });
+const ai = new Assistant(() => S.voice, aiApply, () => { pushUndo(); S.voice = Voice.init(); afterLoad(); }, n => { S.voice.name = n; renderAll(); saveCurrent(); }, () => S.perf);
 
 function saveCurrent() { store.set("fs1r.current", b64(S.voice.d)); }
+function savePerf() { store.set("fs1r.perf", b64(S.perf.d)); }
+function saveSys() { store.set("fs1r.sys", b64(S.sys.d)); }
+// Where a parameter lives: the voice, the performance (incl. parts and effects) or the system settings
+function src(id) {
+  if (byId[id]) return { m: S.voice, p: byId[id], kind: "voice" };
+  if (SYS_INDEX[id]) return { m: S.sys, p: SYS_INDEX[id], kind: "sys" };
+  const p = S.perf.param(id); if (p) return { m: S.perf, p, kind: "perf" };
+  return null;
+}
+const getVal = (id, op = 0) => src(id).m.get(id, op);
+const showVal = (id, op = 0) => src(id).m.show(id, op);
 function status(msg, kind = "") { const el = $("#status"); el.textContent = msg; el.className = "status " + kind; }
 
-function pushUndo() { S.undo.push(S.voice.d.slice()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
-function undo() { if (!S.undo.length) return; S.redo.push(S.voice.d.slice()); S.voice = new Voice(S.undo.pop()); afterLoad(true); status("Undone"); }
-function redo() { if (!S.redo.length) return; S.undo.push(S.voice.d.slice()); S.voice = new Voice(S.redo.pop()); afterLoad(true); status("Redone"); }
+const snap = () => ({ v: S.voice.d.slice(), p: S.perf.d.slice() });
+function pushUndo() { S.undo.push(snap()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
+function restore(x) {
+  const perfChanged = x.p.some((b, i) => b !== S.perf.d[i]);
+  S.voice = new Voice(x.v); S.perf = new Performance(x.p); savePerf();
+  if (perfChanged && midi.ready) midi.sendPerformance(S.perf);
+  afterLoad(true);
+}
+function undo() { if (!S.undo.length) return; S.redo.push(snap()); restore(S.undo.pop()); status("Undone"); }
+function redo() { if (!S.redo.length) return; S.undo.push(snap()); restore(S.redo.pop()); status("Redone"); }
 
 // Set a parameter in the model and on the synth
 function setParam(id, op, raw) {
+  const where = src(id);
+  if (where.kind !== "voice") {
+    const c = where.m.set(id, op, raw); if (!c) return null;
+    midi.sendChange(c);
+    if (where.kind === "perf") {
+      // a new effect type loads that effect's default settings, as on the FS1R
+      const kind = ["revType", "varType", "insType"].indexOf(id);
+      if (kind >= 0) for (const d of S.perf.applyFxDefaults(kind)) midi.sendChange(d);
+      savePerf();
+    } else saveSys();
+    return c;
+  }
   const ch = S.voice.set(id, op, raw);
   if (ch) {
     if (S.muted.size || S.solo !== null) {
@@ -94,8 +136,21 @@ function aiApply(changes) {
         continue;
       }
       if (c.param === "name") { S.voice.name = String(c.value); log.push({ text: `Name → ${S.voice.name}` }); continue; }
+      if (!byId[c.param]) {
+        // performance, effect or part parameter
+        const w = src(c.param);
+        if (!w || w.kind === "sys") throw new Error(`unknown parameter "${c.param}"`);
+        const part = w.p.scope === "part" ? (c.part != null ? c.part - 1 : midi.part) : 0;
+        if (part < 0 || part > 3) throw new Error(`${c.param} needs part 1-4`);
+        const before = S.perf.show(c.param, part);
+        let v = c.value;
+        if (w.p.list && typeof v === "string") { const i = w.p.list.findIndex(x => x.toLowerCase().replace(/\s/g, "") === v.toLowerCase().replace(/\s/g, "")); if (i < 0) throw new Error(`${c.param}: "${v}" is not one of ${w.p.list.slice(0, 10).join(", ")}…`); v = i; }
+        else { v = Number(v); if (!Number.isFinite(v)) throw new Error(`${c.param}: value must be a number`); if (w.p.oneBased) v -= 1; if (w.p.center !== undefined) v += w.p.center; }
+        setParam(c.param, part, v);
+        log.push({ text: `${w.p.scope === "part" ? `Part ${part + 1} ` : ""}${w.p.label} ${before} → ${S.perf.show(c.param, part)}`, id: c.param, op: part });
+        continue;
+      }
       const p = byId[c.param];
-      if (!p) throw new Error(`unknown parameter "${c.param}"`);
       if (p.scope === "op" && (op == null || op < 0 || op > 7)) throw new Error(`${c.param} needs op 1-8`);
       const o = p.scope === "op" ? op : 0;
       const before = S.voice.show(p.id, o);
@@ -138,7 +193,8 @@ function knobSvgHTML(p, raw) {
   return `<svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="17" class="kcap"/><path d="${k.track}" class="ktrack"/><path d="${val}" class="kval"/><line x1="28" y1="28" x2="${k.ix}" y2="${k.iy}" class="kind"/></svg>`;
 }
 function control(id, op = 0, opts = {}) {
-  const p = byId[id], raw = S.voice.get(id, op);
+  const { p } = src(id), raw = getVal(id, op);
+  if (p.dynList === "ctlDest") p.list = ctlDestList(S.perf);
   const label = opts.label ?? p.label;
   if (p.list) {
     if (p.list.length <= 4 && !opts.select) {
@@ -153,30 +209,32 @@ function control(id, op = 0, opts = {}) {
   const size = opts.size || "md";
   const k = h("div", {
     class: `knob ${size}`, tabindex: 0, role: "slider", "aria-label": p.label + (p.scope === "op" ? ` op ${op + 1}` : ""),
-    "aria-valuemin": p.min, "aria-valuemax": p.max, "aria-valuenow": raw, "aria-valuetext": display(p, raw),
+    "aria-valuemin": p.min, "aria-valuemax": p.max, "aria-valuenow": raw, "aria-valuetext": showVal(id, op),
     "data-id": id, "data-op": op, style: `--kc:${opts.color || COLORS.osc}`,
   });
   k.innerHTML = knobSvgHTML(p, raw);
-  k.append(h("output", {}, display(p, raw)));
+  k.append(h("output", {}, showVal(id, op)));
   if (label) k.append(h("span", { class: "lbl" }, label));
   return k;
 }
 function updateControl(id, op) {
-  const p = byId[id], raw = S.voice.get(id, op);
+  const { p } = src(id), raw = getVal(id, op), txt = showVal(id, op);
   $$(`[data-id="${id}"][data-op="${op}"]`).forEach(el => {
     if (el.classList.contains("knob")) {
       el.querySelector("svg").outerHTML = knobSvgHTML(p, raw);
-      el.querySelector("output").textContent = display(p, raw);
-      el.setAttribute("aria-valuenow", raw); el.setAttribute("aria-valuetext", display(p, raw));
+      el.querySelector("output").textContent = txt;
+      el.setAttribute("aria-valuenow", raw); el.setAttribute("aria-valuetext", txt);
     } else if (el.tagName === "SELECT") el.value = raw;
     else if (el.classList.contains("seg")) $$("button", el).forEach(b => { const on = +b.dataset.v === raw; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   });
 }
-const STRUCTURAL = ["algorithm", "vMode", "vForm", "uMode", "vLevel", "uLevel"];
+const STRUCTURAL = ["algorithm", "vMode", "vForm", "uMode", "vLevel", "uLevel", "revType", "varType", "insType", "fseqBank", "partBank"];
 function change(id, op, raw, { live = false } = {}) {
   if (!S._dragUndo) { pushUndo(); S._dragUndo = true; }
-  if (!setParam(id, op, raw)) return;
+  S.last = { id, op };
+  if (!setParam(id, op, raw)) { updatePanel(); return; }
   updateControl(id, op);
+  updatePanel();
   liveRefresh(id, op);
   if (!live) endChange(id);
 }
@@ -193,12 +251,12 @@ function bindKnobs(root) {
     // only the dial itself grabs the pointer, not the value or name
     const k = e.target.closest(".knob"); if (!k || e.button !== 0 || !e.target.closest("svg")) return;
     e.preventDefault(); k.focus(); k.setPointerCapture(e.pointerId);
-    drag = { k, id: k.dataset.id, op: +k.dataset.op, y: e.clientY, raw: S.voice.get(k.dataset.id, +k.dataset.op) };
+    drag = { k, id: k.dataset.id, op: +k.dataset.op, y: e.clientY, raw: getVal(k.dataset.id, +k.dataset.op) };
     k.classList.add("drag");
   });
   root.addEventListener("pointermove", e => {
     if (!drag) return;
-    const p = byId[drag.id], span = p.max - p.min;
+    const p = src(drag.id).p, span = p.max - p.min;
     const px = e.shiftKey ? 600 : Math.max(120, Math.min(220, span * 3)); // pixels for the full range; shift = fine
     const raw = Math.round(drag.raw + (drag.y - e.clientY) * span / px);
     change(drag.id, drag.op, Math.max(p.min, Math.min(p.max, raw)), { live: true });
@@ -220,11 +278,11 @@ function bindKnobs(root) {
     const steps = Math.trunc(wheelAcc / 40); if (!steps) return;
     wheelAcc -= steps * 40;
     const id = k.dataset.id, op = +k.dataset.op;
-    change(id, op, S.voice.get(id, op) - steps);
+    change(id, op, getVal(id, op) - steps);
   }, { passive: false });
   root.addEventListener("keydown", e => {
     const k = e.target.closest(".knob"); if (!k) return;
-    const id = k.dataset.id, op = +k.dataset.op, p = byId[id], v = S.voice.get(id, op);
+    const id = k.dataset.id, op = +k.dataset.op, p = src(id).p, v = getVal(id, op);
     const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
     if (step) { e.preventDefault(); change(id, op, v + step); }
     else if (e.key === "Home") { e.preventDefault(); change(id, op, p.min); }
@@ -232,12 +290,13 @@ function bindKnobs(root) {
   });
   root.addEventListener("dblclick", async e => {
     const k = e.target.closest(".knob"); if (!k) return;
-    const id = k.dataset.id, op = +k.dataset.op, p = byId[id];
-    const v = await askText(`${p.label}`, String(fromRaw(p, S.voice.get(id, op))), `Type a value (${rangeText(p)})`);
+    const id = k.dataset.id, op = +k.dataset.op, p = src(id).p;
+    const v = await askText(`${p.label}`, String(fromRaw(p, getVal(id, op))), `Type a value (${rangeText(p)})`);
     if (v == null || v === "") return;
     try { change(id, op, toRaw(p, v)); } catch (err) { status(err.message, "err"); }
   });
   root.addEventListener("click", e => {
+    const t = e.target.closest(".tgl"); if (t) { change(t.dataset.id, +t.dataset.op, getVal(t.dataset.id, +t.dataset.op) ? 0 : 1); t.classList.toggle("on", !!getVal(t.dataset.id, +t.dataset.op)); return; }
     const b = e.target.closest(".seg button"); if (!b) return;
     const seg = b.closest(".seg"); change(seg.dataset.id, +seg.dataset.op, +b.dataset.v);
   });
@@ -258,6 +317,7 @@ function liveRefresh(id, op) {
 }
 
 // ------------------------------------------------------------------ jump to a control
+const FX_KINDS_TAB = ["reverb", "variation", "insertion"];
 const TAB_FOR_GROUP = { Voice: "overview", "Pitch EG": "common", LFO: "common", Filter: "common", "Filter EG": "common", Levels: "common", "Formant Knob": "knobs", "FM Knob": "knobs", Fseq: "knobs" };
 function controlEl(id, op) {
   return $$(`#editor [data-id="${id}"][data-op="${op}"]`).find(el => el.classList.contains("knob") || el.classList.contains("seg") || el.tagName === "SELECT") || null;
@@ -270,8 +330,11 @@ function flash(id, op, scroll = true) {
   return true;
 }
 function reveal(id, op = 0) {
-  const p = byId[id]; if (!p) return;
-  if (p.scope === "op") { S.tab = "operator"; S.op = op; }
+  const where = src(id); if (!where) return;
+  const p = where.p;
+  if (where.kind === "sys") S.tab = "system";
+  else if (where.kind === "perf") S.tab = p.kind !== undefined ? FX_KINDS_TAB[p.kind] : p.scope === "part" ? "parts" : ({ Controllers: "controllers", Reverb: "reverb", Variation: "variation", Insertion: "insertion", EQ: "eq" })[p.group] || "fseq";
+  else if (p.scope === "op") { S.tab = "operator"; S.op = op; }
   else S.tab = TAB_FOR_GROUP[p.group] || "overview";
   renderEditor();
   if (!controlEl(id, op) && p.scope === "op" && !S.more) { S.more = true; store.set("fs1r.more", true); renderEditor(); }
@@ -283,7 +346,7 @@ function showHint(el) {
   const bar = $("#hintbar"); if (!S.hints || !bar) return;
   let title = "", text = "";
   if (el?.dataset.hint) { title = el.dataset.hintTitle || ""; text = el.dataset.hint; }
-  else if (el?.dataset.id && byId[el.dataset.id]) { const p = byId[el.dataset.id]; title = p.label; text = hintFor(p); }
+  else if (el?.dataset.id && src(el.dataset.id)) { const p = src(el.dataset.id).p; title = p.label; text = byId[p.id] ? hintFor(p) : (p.hint || `${p.label}.`); }
   if (!text) { title = "hints on"; text = "Hover over any control to see what it does. Drag knobs up and down (hold Shift for fine steps), scroll on them, or double-click to type a value."; }
   $("#hint-title").textContent = title; $("#hint-text").textContent = text;
 }
@@ -560,17 +623,107 @@ function renderKnobs() {
     card("fseq switches", COLORS.env, h("p", { class: "dim" }, "Which operators follow the formant sequence (Fseq). Top row voiced, bottom row noise."), fseq));
 }
 
+
+// ------------------------------------------------------------------ performance, effects, system pages
+function toggle(id, op, label) {
+  const on = getVal(id, op) === 1;
+  return h("button", { type: "button", class: "tgl" + (on ? " on" : ""), "data-id": id, "data-op": op, "aria-pressed": on, "data-tgl": "1" }, label);
+}
+function partHeads() {
+  return [...Array(4)].map((_, p) => h("button", { class: "parthead" + (midi.part === p ? " on" : ""), "aria-pressed": midi.part === p, title: "Edit this part's voice", onclick: () => selectPart(p) },
+    h("span", { class: "lcdnum" }, "part " + (p + 1)), h("span", { class: "dim" }, `${S.perf.show("partBank", p)} ${S.perf.get("partBank", p) ? S.perf.show("partProgram", p) : ""}`)));
+}
+function selectPart(p) {
+  midi.part = p; $("#part").value = p + 1; store.set("fs1r.part", p + 1);
+  status(`Editing part ${p + 1}. Fetch to load its voice into the voice editor.`); renderEditor();
+}
+// A matrix: one row per parameter, one column per part (like the FS1R's part-assign view)
+function partMatrix(title, color, ids) {
+  const rows = ids.map(id => h("div", { class: "prow" },
+    h("span", { class: "plabel", "data-id": id, "data-op": 0 }, PERF_INDEX[id].label.toLowerCase()),
+    ...[0, 1, 2, 3].map(p => h("div", { class: "pcell" + (midi.part === p ? " on" : "") }, control(id, p, { label: "", size: "xs", color, select: true })))));
+  return card(title, color, h("div", { class: "pmatrix" }, h("div", { class: "prow head" }, h("span"), ...partHeads()), ...rows));
+}
+function renderParts() {
+  return h("div", {},
+    h("p", { class: "dim" }, "Each column is one of the performance's 4 parts. Click a part's header to edit its voice. The Filter switch must be on for a voice's filter to work."),
+    partMatrix("voice & channel", COLORS.osc, ["partBank", "partProgram", "partRcvCh", "partMono", "partFilterSw", "partInsSw"]),
+    partMatrix("mix", COLORS.lvl, ["partVolume", "partPan", "partDry", "partRevSend", "partVarSend"]),
+    partMatrix("tone offsets", COLORS.env, ["partAttack", "partDecay", "partRelease", "partFormant", "partFm", "partCutoff", "partReso", "partFegDepth", "partVnBalance"]),
+    partMatrix("pitch & play", COLORS.mod, ["partNoteShift", "partDetune", "partPbHigh", "partPbLow", "partPortaSw", "partPortaMode", "partPortaTime", "partPriority", "partNoteReserve"]),
+    partMatrix("key & velocity range", COLORS.noise, ["partNoteLow", "partNoteHigh", "partVelLow", "partVelHigh", "partVelDepth", "partVelOffset"]),
+    partMatrix("modulation offsets", COLORS.mod, ["partLfo1Rate", "partLfo1Pitch", "partLfo1Delay", "partLfo2Rate", "partLfo2Depth", "partPegInit", "partPegAttack", "partPegRelLvl", "partPegRelTime", "partPanScaling", "partPanLfo"]),
+    partMatrix("midi", COLORS.osc, ["partRcvChMax", "partExprLow", "partSustainRcv"]));
+}
+function renderControllers() {
+  const cards = [];
+  for (let c = 1; c <= 8; c++) {
+    cards.push(card(`controller ${c}`, COLORS.mod,
+      row(control(`ctl${c}Dest`, 0, { label: "destination" }), control(`ctl${c}Depth`, 0, { size: "sm", color: COLORS.mod, label: "depth" })),
+      h("span", { class: "lbl block" }, "parts"), h("div", { class: "tgls" }, [1, 2, 3, 4].map(p => toggle(`ctl${c}Part${p}`, 0, String(p)))),
+      h("span", { class: "lbl block" }, "sources"), h("div", { class: "tgls" }, CTL_SOURCES.map(n => toggle(`ctl${c}Src${n}`, 0, n.toLowerCase())))));
+  }
+  return h("div", {}, h("p", { class: "dim" }, "Each controller set sends one or more sources (knobs KN1–4, MC1–4, pitch bend, aftertouch, foot and breath controllers, mod wheel) to a destination in the chosen parts. The first 14 destinations change with the insertion effect."), h("div", { class: "cols" }, cards));
+}
+function renderFseq() {
+  const bank = S.perf.get("fseqBank"), num = S.perf.get("fseqNumber");
+  const fseqSel = h("select", { "aria-label": "Formant sequence" });
+  FXX.FSEQS.forEach((n, i) => fseqSel.append(h("option", { value: i, selected: (bank ? num + 6 : num) === i }, n)));
+  fseqSel.addEventListener("change", () => { const v = +fseqSel.value; pushUndo(); S._dragUndo = true; setParam("fseqBank", 0, v < 6 ? 0 : 1); setParam("fseqNumber", 0, v < 6 ? v : v - 6); endChange(); });
+  return h("div", { class: "cols" },
+    card("performance", COLORS.lvl, h("div", { class: "lcd small" }, h("span", { class: "big" }, S.perf.name || "—"), h("span", { class: "sub" }, "performance name")),
+      row(control("pVolume", 0, { color: COLORS.lvl }), control("pPan", 0, { color: COLORS.lvl }), control("pNoteShift", 0)), control("pCategory", 0, { select: true }), control("pIndivOut", 0, { label: "individual out" })),
+    card("formant sequence", COLORS.env, h("p", { class: "dim" }, "Plays a recorded movement of formants (speech, singing, rhythms) through the operators whose Fseq switches are on in the voice."),
+      control("fseqPart", 0, { select: true, label: "part" }), h("span", { class: "lbl block" }, "sequence"), fseqSel,
+      row(control("fseqSpeed", 0, { color: COLORS.env, label: "speed" }), control("fseqStart", 0, { size: "sm", label: "start step" }), control("fseqLoopStart", 0, { size: "sm", label: "loop start" }), control("fseqLoopEnd", 0, { size: "sm", label: "loop end" })),
+      row(control("fseqLoopMode", 0, { label: "loop" }), control("fseqPlayMode", 0, { label: "play" }), control("fseqPitchMode", 0, { label: "pitch" }), control("fseqTrigger", 0, { label: "trigger" })),
+      row(control("fseqVelTempo", 0, { size: "sm" }), control("fseqDelay", 0, { size: "sm" }), control("fseqLevelVel", 0, { size: "sm" }))));
+}
+function fxControl(p) {
+  return p.list ? control(p.id, 0, { label: p.label.toLowerCase(), select: true }) : control(p.id, 0, { label: p.label.toLowerCase(), size: "sm", color: COLORS.mod });
+}
+function renderFx(kind) {
+  const name = FX_KIND_NAMES[kind].toLowerCase(), params = fxParams(S.perf, kind);
+  const fixed = [["revReturn", "revPan"], ["varReturn", "varPan", "varToRev"], ["insLevel", "insPan", "insToRev", "insToVar"]][kind];
+  const typeId = ["revType", "varType", "insType"][kind];
+  const note = ["Reverb is shared by all parts; each part sets how much it sends (Reverb Send on the parts page).", "Variation is shared by all parts (Variation Send per part) and can feed the reverb.", "Insertion affects only the parts whose Insertion switch is on, and can feed reverb and variation."][kind];
+  return h("div", {},
+    card(name, COLORS.mod, h("p", { class: "dim" }, note),
+      h("div", { class: "lcd small" }, h("span", { class: "big" }, S.perf.show(typeId)), h("span", { class: "sub" }, "type")),
+      control(typeId, 0, { label: "type", select: true }), row(...fixed.map(id => control(id, 0, { size: "sm", color: COLORS.lvl, label: PERF_INDEX[id].label.replace(/^(Reverb|Variation|Insertion) /, "").toLowerCase() })))),
+    params.length ? card(`${name} settings`, COLORS.mod, row(...params.map(fxControl))) : h("p", { class: "dim" }, "No effect selected."));
+}
+function renderEq() {
+  const band = (n, k) => card(`${n} band`, COLORS.osc, row(control(`eq${k}Gain`, 0, { label: "gain", color: COLORS.osc }), control(`eq${k}Freq`, 0, { label: "freq", color: COLORS.osc }), control(`eq${k}Q`, 0, { label: "q", size: "sm", color: COLORS.osc })),
+    k !== "Mid" ? control(`eq${k}Shape`, 0, { label: "shape" }) : null);
+  return h("div", {}, h("p", { class: "dim" }, "3-band EQ on the performance's main output."), h("div", { class: "cols" }, band("low", "Low"), band("mid", "Mid"), band("high", "High")));
+}
+function renderSystem() {
+  const grp = (g, color) => row(...SYSTEM.filter(p => p.group === g).map(p => control(p.id, 0, { color, size: "sm", select: true })));
+  return h("div", {},
+    S.sysFetched ? null : h("p", { class: "warnline" }, "These are default values, not your FS1R's settings yet. Press fetch (with this page open) to load them from the synth."),
+    h("div", { class: "cols" },
+      card("master", COLORS.lvl, grp("Master", COLORS.lvl)),
+      card("midi", COLORS.osc, grp("MIDI", COLORS.osc), h("p", { class: "dim" }, "Receive SysEx isn't shown: switching it off from here would cut the editor off from the synth.")),
+      card("controller numbers", COLORS.mod, grp("Controller numbers", COLORS.mod))));
+}
+
 // ------------------------------------------------------------------ render
 function renderHeader() {
   $("#vname").value = S.voice.name;
   $("#undo").disabled = !S.undo.length; $("#redo").disabled = !S.redo.length;
 }
 function renderEditor() {
-  const ed = $("#editor");
-  $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
-  const body = { overview: renderOverview, operator: renderOperator, common: renderCommon, knobs: renderKnobs }[S.tab]();
+  const ed = $("#editor"), mode = modeOf(S.tab);
+  $$("#modes button").forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  $("#pages").replaceChildren(...MODES[mode].pages.map(([id, label]) => h("button", { class: id === S.tab ? "on" : "", onclick: () => { S.tab = id; renderEditor(); } }, label)));
+  const body = { overview: renderOverview, operator: renderOperator, common: renderCommon, knobs: renderKnobs, parts: renderParts, controllers: renderControllers, fseq: renderFseq,
+    reverb: () => renderFx(0), variation: () => renderFx(1), insertion: () => renderFx(2), eq: renderEq, system: renderSystem }[S.tab]();
   const scroll = ed.scrollTop; ed.replaceChildren(body); ed.scrollTop = scroll;
-  renderHeader();
+  const what = mode === "voice" ? "voice" : mode === "util" ? "system" : "performance";
+  $("#fetch").textContent = "fetch " + (what === "performance" ? "perf" : what); $("#send").textContent = "send " + (what === "performance" ? "perf" : what);
+  $("#write").hidden = what !== "voice";
+  renderHeader(); updatePanel();
 }
 function renderLibrary() {
   const q = S.libFilter.toLowerCase();
@@ -694,12 +847,112 @@ async function sendChat(text) {
   S.chatBusy = false; $("#chatsend").textContent = "send"; $("#chatsend").classList.add("primary");
 }
 
+
+// ------------------------------------------------------------------ front panel banner
+// Mirrors the FS1R's own panel: LCD, mode buttons, PART, CURSOR, VALUE, ENTER/EXIT, SEARCH, MUTE/SOLO and the
+// four knobs (edit mode: part/op, group, cursor, value; tone mode: attack, release, formant, FM; assign: KN1-4).
+const PANEL_ICONS = ["PART", "MIDI", "BANK/PGM", "VOL", "FLT", "PAN", "REV", "VAR", "INS", "KEY"];
+function goMode(mode) {
+  const pages = MODES[mode].pages, cur = modeOf(S.tab);
+  if (cur !== mode) S.tab = (mode === "voice" && S._lastVoiceTab) || pages[0][0];
+  renderEditor();
+}
+function cursor(d) {
+  const pages = MODES[modeOf(S.tab)].pages, i = pages.findIndex(p => p[0] === S.tab);
+  S.tab = pages[(i + d + pages.length) % pages.length][0]; renderEditor();
+}
+function partOrOp(d) {
+  if (modeOf(S.tab) === "voice") { S.op = (S.op + d + 8) % 8; if (S.tab === "overview") S.tab = "operator"; renderEditor(); }
+  else selectPart((midi.part + d + 4) % 4);
+}
+function nudgeLast(d) {
+  if (!S.last) { status("Touch a control first, then VALUE changes it.", "err"); return; }
+  const { id, op } = S.last; change(id, op, getVal(id, op) + d);
+  controlEl(id, op)?.scrollIntoView({ block: "nearest" });
+}
+// GROUP: step through the controls on the current page (selects the one VALUE changes)
+function stepGroup(d) {
+  const els = $$("#editor .knob, #editor .seg, #editor select[data-id]").filter(e => e.dataset.id);
+  if (!els.length) return;
+  let i = S.last ? els.findIndex(e => e.dataset.id === S.last.id && +e.dataset.op === S.last.op) : -1;
+  i = (i + d + els.length) % els.length;
+  S.last = { id: els[i].dataset.id, op: +els[i].dataset.op }; flash(S.last.id, S.last.op); updatePanel();
+}
+function panelKnob(i, steps) {
+  if (S.knobMode === "tone") {
+    const id = ["partAttack", "partRelease", "partFormant", "partFm"][i];
+    change(id, midi.part, getVal(id, midi.part) + steps); return;
+  }
+  if (S.knobMode === "assign") {
+    S.kn = S.kn || [64, 64, 64, 64];
+    S.kn[i] = Math.max(0, Math.min(127, S.kn[i] + steps));
+    midi.cc(S.sys.get(["sysCcKN1", "sysCcKN2", "sysCcKN3", "sysCcKN4"][i]), S.kn[i]);
+    S.lcdOverride = [`KN${i + 1}`, String(S.kn[i])]; updatePanel(); return;
+  }
+  const d = Math.sign(steps);
+  if (i === 0) partOrOp(d); else if (i === 1) stepGroup(d); else if (i === 2) cursor(d); else nudgeLast(steps);
+}
+function buildPanel() {
+  const P = $("#panel");
+  const btn = (label, title, fn, cls = "") => h("button", { type: "button", class: "pbtn " + cls, title, "data-hint": title, "data-hint-title": label, onclick: fn }, label);
+  const knob = (i) => {
+    const k = h("div", { class: "pknob", role: "slider", tabindex: 0, "data-i": i, "aria-label": `Panel knob ${i + 1}` }, h("div", { class: "pind" }));
+    let y = null;
+    k.addEventListener("pointerdown", e => { e.preventDefault(); k.setPointerCapture(e.pointerId); y = e.clientY; S._dragUndo = false; });
+    k.addEventListener("pointermove", e => { if (y == null) return; const st = Math.trunc((y - e.clientY) / (i === 3 || S.knobMode !== "edit" ? 4 : 18)); if (st) { y -= st * (i === 3 || S.knobMode !== "edit" ? 4 : 18); panelKnob(i, st); k.style.setProperty("--rot", ((parseFloat(k.style.getPropertyValue("--rot")) || 0) + st * 6) + "deg"); } });
+    const end = () => { y = null; S.lcdOverride = null; endChange(S.last?.id); };
+    k.addEventListener("pointerup", end); k.addEventListener("pointercancel", end);
+    k.addEventListener("keydown", e => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); panelKnob(i, d); endChange(S.last?.id); } });
+    return k;
+  };
+  const tops = ["attack", "release", "formant", "fm"], bots = ["part/op", "group", "cursor", "value"];
+  P.replaceChildren(
+    h("div", { class: "pmain" },
+      h("div", { class: "plcd", "data-hint": "Shows the mode, the page, and the last control you touched with its value.", "data-hint-title": "lcd" },
+        h("div", { class: "l1" }, h("span", { id: "lcd1" }), h("span", { id: "lcdPart" })),
+        h("div", { class: "l2", id: "lcdPage" }),
+        h("div", { class: "l3" }, h("span", { id: "lcdParam" }), h("span", { id: "lcdVal" })),
+        h("div", { class: "picons" }, PANEL_ICONS.map(n => h("span", { "data-icon": n }, n)))),
+      h("div", { class: "pbtns" },
+        h("div", { class: "pcol" }, h("span", { class: "plab" }, "play"), btn("play", "Back to the voice overview", () => { S.tab = "overview"; renderEditor(); }, "lamp"), h("span", { class: "plab" }, "util"), btn("util", "System settings (UTIL)", () => goMode("util"), "lamp mode-util"), h("span", { class: "plab" }, "search"), btn("search", "Search the library", () => { document.body.dataset.pane = "lib"; $("#libsearch").focus(); }, "lamp")),
+        h("div", { class: "pcol edit" }, h("span", { class: "plab blue" }, "edit"), btn("perform", "EDIT PERFORM: parts, controllers, Fseq", () => goMode("perform"), "lamp mode-perform"), btn("effect", "EDIT EFFECT: reverb, variation, insertion, EQ", () => goMode("effect"), "lamp mode-effect"), btn("voice", "EDIT VOICE: the voice editor", () => goMode("voice"), "lamp mode-voice")),
+        h("div", { class: "pcol" }, h("span", { class: "plab" }, "mute/solo"), btn("m/s", "In voice edit: mute the selected operator", () => { if (modeOf(S.tab) !== "voice") { status("Mute/solo works on operators in voice edit.", "err"); return; } S.muted.has(S.op) ? S.muted.delete(S.op) : S.muted.add(S.op); applyMutes(); renderEditor(); }), h("span", { class: "plab" }, "enter"), btn("ent", "Open what's selected", () => { if (S.tab === "overview") { S.tab = "operator"; renderEditor(); } }), h("span", { class: "plab" }, "exit"), btn("exit", "Back to the voice overview", () => { S.tab = "overview"; renderEditor(); })),
+        h("div", { class: "pcol" }, h("span", { class: "plab" }, "part"), h("div", { class: "pair" }, btn("−", "Previous part (operator in voice edit)", () => partOrOp(-1)), btn("+", "Next part (operator in voice edit)", () => partOrOp(1))),
+          h("span", { class: "plab" }, "cursor"), h("div", { class: "pair" }, btn("◀", "Previous page", () => cursor(-1)), btn("▶", "Next page", () => cursor(1))),
+          h("span", { class: "plab" }, "value"), h("div", { class: "pair" }, btn("−", "Lower the value on the LCD", () => { nudgeLast(-1); endChange(S.last?.id); }), btn("+", "Raise the value on the LCD", () => { nudgeLast(1); endChange(S.last?.id); })))),
+      h("div", { class: "pleds" },
+        h("button", { type: "button", class: "pled", id: "ledTone", title: "Knobs play the sound: attack, release, formant, FM (current part)", "data-hint": "Top light: the knobs become ATTACK, RELEASE, FORMANT and FM for the current part, like the hardware.", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "tone" ? "edit" : "tone"; updatePanel(); } }),
+        h("button", { type: "button", class: "pled", id: "ledAssign", title: "Knobs send KN1–KN4", "data-hint": "Bottom light: the knobs send the assignable controls KN1–KN4 (their CC numbers are on the UTIL page).", "data-hint-title": "knob mode", onclick: () => { S.knobMode = S.knobMode === "assign" ? "edit" : "assign"; updatePanel(); } })),
+      h("div", { class: "pknobs" }, [0, 1, 2, 3].map(i => h("div", { class: "pk" }, h("span", { class: "ptop", "data-k": i }, tops[i]), knob(i), h("span", { class: "pbot", "data-k": i }, `${i + 1} · ${bots[i]}`))))),
+    h("button", { type: "button", id: "panelToggle", class: "icon", title: "Collapse or expand the front panel", "aria-label": "Collapse or expand the front panel", onclick: () => setPanel(!S.panel) }, "▴"));
+}
+function setPanel(open) { S.panel = open; store.set("fs1r.panel", open); $("#panel").classList.toggle("collapsed", !open); $("#panelToggle").textContent = open ? "▴" : "▾"; }
+function updatePanel() {
+  if (!$("#lcd1")) return;
+  const mode = modeOf(S.tab), page = MODES[mode].pages.find(p => p[0] === S.tab)?.[1] || "";
+  if (mode === "voice") S._lastVoiceTab = S.tab;
+  $("#lcd1").textContent = mode === "util" ? "UTILITY" : "EDIT " + mode.toUpperCase();
+  $("#lcdPart").textContent = mode === "voice" && S.tab === "operator" ? "OP" + (S.op + 1) : "P" + (midi.part + 1);
+  $("#lcdPage").textContent = page.toUpperCase();
+  let lp = mode === "voice" ? S.voice.name : S.perf.name, lv = "";
+  if (S.lcdOverride) [lp, lv] = S.lcdOverride;
+  else if (S.last && src(S.last.id)) { const w = src(S.last.id); lp = (w.p.scope === "op" ? `OP${S.last.op + 1} ` : w.p.scope === "part" ? `P${S.last.op + 1} ` : "") + w.p.label.toUpperCase(); lv = showVal(S.last.id, S.last.op); }
+  $("#lcdParam").textContent = lp; $("#lcdVal").textContent = lv;
+  const lit = { PART: mode === "perform", MIDI: mode === "util", "BANK/PGM": S.tab === "parts", VOL: S.tab === "parts", PAN: S.tab === "parts", FLT: S.tab === "common", REV: S.tab === "reverb", VAR: S.tab === "variation", INS: S.tab === "insertion", KEY: S.knobMode !== "edit" };
+  $$("[data-icon]").forEach(e => e.classList.toggle("on", !!lit[e.dataset.icon]));
+  for (const m of Object.keys(MODES)) $$(".mode-" + m).forEach(b => b.classList.toggle("on", m === mode));
+  $("#ledTone").classList.toggle("on", S.knobMode === "tone"); $("#ledAssign").classList.toggle("on", S.knobMode === "assign");
+  $$(".ptop").forEach(e => { e.classList.toggle("on", S.knobMode !== "edit"); e.textContent = S.knobMode === "assign" ? "kn" + (+e.dataset.k + 1) : ["attack", "release", "formant", "fm"][+e.dataset.k]; });
+  $$(".pbot").forEach(e => e.classList.toggle("on", S.knobMode === "edit"));
+}
+
 // ------------------------------------------------------------------ init
 function bind() {
   bindKnobs($("#editor")); bindHints();
   $("#hints").onclick = () => setHints(!S.hints);
   $("#kbdtoggle").onclick = () => setKeyboard(!S.kbd);
-  $$(".tabs button").forEach(b => b.addEventListener("click", () => { S.tab = b.dataset.tab; renderEditor(); }));
+  $$("#modes button").forEach(b => b.addEventListener("click", () => goMode(b.dataset.mode)));
+  buildPanel(); setPanel(S.panel);
   $("#vname").addEventListener("change", e => { pushUndo(); S.voice.name = e.target.value; for (let i = 0; i < 10; i++) midi.sendVoiceByte(i, S.voice.d[i]); saveCurrent(); });
   $("#undo").onclick = undo; $("#redo").onclick = redo;
   window.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "z" && !e.target.matches("input,textarea")) { e.preventDefault(); e.shiftKey ? redo() : undo(); } });
@@ -714,17 +967,28 @@ function bind() {
   $("#devid").value = store.get("fs1r.dev", 1); midi.deviceId = $("#devid").value - 1;
   $("#devid").onchange = e => { midi.deviceId = Math.max(0, Math.min(15, e.target.value - 1)); store.set("fs1r.dev", midi.deviceId + 1); };
   $("#part").value = store.get("fs1r.part", 1); midi.part = $("#part").value - 1;
-  $("#part").onchange = e => { midi.part = e.target.value - 1; store.set("fs1r.part", +e.target.value); };
+  $("#part").onchange = e => { midi.part = Math.max(0, Math.min(3, e.target.value - 1)); store.set("fs1r.part", midi.part + 1); renderEditor(); };
   $("#chan").value = store.get("fs1r.chan", 1); midi.channel = $("#chan").value - 1;
   $("#chan").onchange = e => { midi.channel = e.target.value - 1; store.set("fs1r.chan", +e.target.value); };
   $("#autosend").checked = S.autoSend;
   $("#autosend").onchange = e => { S.autoSend = e.target.checked; store.set("fs1r.autoSend", S.autoSend); };
 
+  // fetch / send act on what the current mode edits: the voice, the performance, or the system settings
   $("#fetch").onclick = async () => {
-    try { status("Fetching voice from the FS1R…"); const m = await midi.requestPartVoice(); pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Fetched "${S.voice.name}" from part ${midi.part + 1}.`, "ok"); }
-    catch (e) { status(e.message, "err"); }
+    const mode = modeOf(S.tab);
+    try {
+      if (mode === "util") { status("Fetching system settings…"); const m = await midi.requestSystem(); S.sys = new SystemSettings(m.slice(9, 9 + SYS_BYTES)); S.sysFetched = true; saveSys(); renderEditor(); status("Fetched the FS1R's system settings.", "ok"); }
+      else if (mode !== "voice") { status("Fetching performance…"); const m = await midi.requestPerformance(); pushUndo(); S.perf = new Performance(m.slice(9, 9 + PERF_BYTES)); savePerf(); renderEditor(); status(`Fetched performance "${S.perf.name}".`, "ok"); }
+      else { status("Fetching voice from the FS1R…"); const m = await midi.requestPartVoice(); pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Fetched "${S.voice.name}" from part ${midi.part + 1}.`, "ok"); }
+    } catch (e) { status(e.message, "err"); }
   };
-  $("#send").onclick = () => { if (!midi.ready) return status("Connect MIDI first.", "err"); midi.sendVoiceToPart(S.voice); status(`Sent "${S.voice.name}" to part ${midi.part + 1} (edit buffer).`, "ok"); };
+  $("#send").onclick = () => {
+    if (!midi.ready) return status("Connect MIDI first.", "err");
+    const mode = modeOf(S.tab);
+    if (mode === "util") { for (const p of SYSTEM) midi.sendChange({ hh: 0, mm: 0, ll: p.off, value: p.wide ? (S.sys.d[p.off] << 7) | S.sys.d[p.off + 1] : S.sys.d[p.off] }); status("Sent system settings.", "ok"); }
+    else if (mode !== "voice") { midi.sendPerformance(S.perf); status(`Sent performance "${S.perf.name}" to the FS1R's edit buffer.`, "ok"); }
+    else { midi.sendVoiceToPart(S.voice); status(`Sent "${S.voice.name}" to part ${midi.part + 1} (edit buffer).`, "ok"); }
+  };
   $("#write").onclick = async () => {
     if (!midi.ready) return status("Connect MIDI first.", "err");
     const n = await askText("Write to internal slot", "", "Slot 1-128. This overwrites that voice on the FS1R.");

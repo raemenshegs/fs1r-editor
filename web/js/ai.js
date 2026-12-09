@@ -6,7 +6,7 @@
 const AI_TOOLS = [
   {
     name: "set_parameters",
-    description: "Change one or more parameters of the voice being edited. Changes are sent to the FS1R immediately so the user can hear them. Use display values exactly as shown in the patch summary (signed numbers for +/- params, enum labels for lists, algorithm 1-88, operators 1-8). Pseudo-params: 'ratio' (voiced op frequency ratio, e.g. 1.41; sets Ratio mode), 'fixedHz' (voiced op fixed frequency in Hz; sets Fixed mode; use for Formant ops), 'noiseHz' (unvoiced op centre frequency in Hz).",
+    description: "Change one or more parameters of the voice being edited, or of the performance (effects, parts). Changes are sent to the FS1R immediately so the user can hear them. Use display values exactly as shown in the patch summary (signed numbers for +/- params, enum labels for lists, algorithm 1-88, operators 1-8). Pseudo-params: 'ratio' (voiced op frequency ratio, e.g. 1.41; sets Ratio mode), 'fixedHz' (voiced op fixed frequency in Hz; sets Fixed mode; use for Formant ops), 'noiseHz' (unvoiced op centre frequency in Hz).",
     input_schema: {
       type: "object",
       properties: {
@@ -17,6 +17,7 @@ const AI_TOOLS = [
             properties: {
               param: { type: "string", description: "Parameter id from the reference, e.g. vLevel, algorithm, feedback, ratio, fixedHz" },
               op: { type: "integer", minimum: 1, maximum: 8, description: "Operator number for per-operator params (omit for common params)" },
+              part: { type: "integer", minimum: 1, maximum: 4, description: "Part number for part parameters (part*). Defaults to the part being edited." },
               value: { type: ["number", "string"] },
             },
             required: ["param", "value"],
@@ -61,11 +62,36 @@ export function patchSummary(v) {
   for (let op = 0; op < 8; op++) {
     const role = a.carriers.includes(op + 1) ? "CARRIER" : "modulator of " + a.edges.filter(e => e[0] === op + 1).map(e => "op" + e[1]).join(",");
     const freq = v.get("vMode", op) === 0 ? `ratio ${v.opFreqText(op)}` : `fixed ${v.opFreqText(op)}`;
+    if (v.get("vLevel", op) === 0 && v.get("uLevel", op) === 0) { out.push(`OP${op + 1} [${role}] silent (vLevel=0, uLevel=0, ${freq}, form ${val("vForm", op)})`); continue; }
     out.push(`OP${op + 1} voiced [${role}${a.fb && a.fb[0] === op + 1 ? ", feedback source" : ""}] (${freq}): ` + pairs(VOICED, op));
     if (v.get("uLevel", op) > 0) out.push(`OP${op + 1} unvoiced (noise ${v.uFreqText(op)}): ` + pairs(UNVOICED, op));
     else out.push(`OP${op + 1} unvoiced: off (uLevel=0)`);
   }
   return out.join("\n");
+}
+
+// Performance: only what matters for sound design, and only active parts
+export function perfSummary(pf) {
+  if (!pf) return "";
+  const sh = (id, part = 0) => pf.show(id, part);
+  const out = [`PERFORMANCE "${pf.name}": pVolume=${sh("pVolume")} pPan=${sh("pPan")} pNoteShift=${sh("pNoteShift")} fseqPart=${sh("fseqPart")}`];
+  FX_KINDS.forEach((k, i) => {
+    const typeId = ["revType", "varType", "insType"][i], fixed = [["revReturn", "revPan"], ["varReturn", "varPan", "varToRev"], ["insLevel", "insPan", "insToRev", "insToVar"]][i];
+    const ps = fxParams(pf, i);
+    out.push(`${FX_KIND_NAMES[i].toUpperCase()}: ${typeId}=${sh(typeId)} ` + fixed.map(id => `${id}=${sh(id)}`).join(" ") + (ps.length ? " | " + ps.map(p => `${p.id}(${p.label})=${sh(p.id)}`).join(" ") : ""));
+  });
+  out.push("EQ: " + ["eqLowGain", "eqLowFreq", "eqMidGain", "eqMidFreq", "eqMidQ", "eqHighGain", "eqHighFreq"].map(id => `${id}=${sh(id)}`).join(" "));
+  for (let p = 0; p < 4; p++) {
+    if (pf.get("partBank", p) === 0) { out.push(`PART${p + 1}: off`); continue; }
+    out.push(`PART${p + 1}: ` + PART.filter(q => !q.center || pf.get(q.id, p) !== q.center).map(q => `${q.id}=${sh(q.id, p)}`).join(" ") + " (offsets not listed are 0)");
+  }
+  return out.join("\n");
+}
+function perfReference() {
+  const line = p => `${p.id} (${p.label}): ${p.list ? p.list.slice(0, 12).join("|") + (p.list.length > 12 ? "|…" : "") : p.center !== undefined ? `${p.min - p.center}..${p.max - p.center}` : `${p.min}..${p.max}`}${p.hint ? " — " + p.hint : ""}`;
+  return ["PERFORMANCE COMMON / EFFECTS (no part):", ...PERF_COMMON.filter(p => !/^ctl\d/.test(p.id)).map(line), ...PERF_FX.map(line),
+    "Effect-type parameters are revP1.., varP1.., insP1.. — their meaning depends on the effect type and is listed in the patch summary with current values. Give values in the same units as shown; changing an effect type loads its defaults.",
+    "", "PART PARAMETERS (give part 1-4):", ...PART.map(line)].join("\n");
 }
 
 export function systemPrompt() {
@@ -87,18 +113,21 @@ ${KNOWLEDGE}
 ${algorithmReference()}
 
 === PARAMETER REFERENCE (id (label): range in display units) ===
-${paramReference()}`;
+${paramReference()}
+
+${perfReference()}`;
 }
 
 export class Assistant {
-  constructor(getVoice, applyChanges, onInit, onRename) {
+  constructor(getVoice, applyChanges, onInit, onRename, getPerf) {
+    this.getPerf = getPerf || (() => null);
     this.getVoice = getVoice; this.applyChanges = applyChanges; this.onInit = onInit; this.onRename = onRename;
     this.messages = [];
     this._sys = null;
   }
   get apiKey() { try { return localStorage.getItem("fs1r.apiKey") || ""; } catch { return ""; } }
   set apiKey(k) { try { localStorage.setItem("fs1r.apiKey", k); } catch {} }
-  get model() { try { return localStorage.getItem("fs1r.model") || "claude-sonnet-5-5"; } catch { return "claude-sonnet-5-5"; } }
+  get model() { try { return localStorage.getItem("fs1r.model") || "claude-haiku-5-5"; } catch { return "claude-haiku-5-5"; } }
   set model(m) { try { localStorage.setItem("fs1r.model", m); } catch {} }
   reset() { this.messages = []; }
 
@@ -113,6 +142,16 @@ export class Assistant {
       if (e.status === 400 && /thinking|signature/i.test(e.message)) { this.stripThinking(); return await this.call(); }
       throw e;
     }
+  }
+  // Messages as sent: drop our private markers, and mark the end of the history for prompt caching
+  // so each step of a multi-step answer re-reads the earlier part at the cached (much cheaper) rate.
+  wireMessages() {
+    const msgs = this.messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(({ snapshot, ...b }) => b) } : m);
+    const last = msgs[msgs.length - 1];
+    if (last && Array.isArray(last.content) && last.content.length) {
+      const i = last.content.length - 1; last.content[i] = { ...last.content[i], cache_control: { type: "ephemeral" } };
+    }
+    return msgs;
   }
   stop() { this._stopped = true; if (this._abort) this._abort(); }
   async call() {
@@ -145,7 +184,7 @@ export class Assistant {
           { type: "text", text: this._sys, cache_control: { type: "ephemeral" } },
         ],
         tools: AI_TOOLS,
-        messages: this.messages,
+        messages: this.wireMessages(),
       }),
     });
   }
@@ -166,8 +205,10 @@ export class Assistant {
   async _send(text, onEvent) {
     if (!this.apiKey) throw new Error("Add your Anthropic API key in AI settings first.");
     // The live patch travels with each user message, so the system prompt never changes
+    // Only the newest snapshot of the patch is kept in full: older ones are shortened, so long chats stay cheap
+    for (const m of this.messages) if (m.role === "user" && Array.isArray(m.content) && m.content[0]?.snapshot) m.content[0] = { type: "text", text: "[earlier patch snapshot omitted — see the latest one]", snapshot: true };
     this.messages.push({ role: "user", content: [
-      { type: "text", text: "=== CURRENT PATCH (live, as of this message) ===\n" + patchSummary(this.getVoice()) },
+      { type: "text", snapshot: true, text: "=== CURRENT PATCH (live, as of this message) ===\n" + patchSummary(this.getVoice()) + "\n\n" + perfSummary(this.getPerf()) },
       { type: "text", text },
     ] });
     for (let turn = 0; turn < 8; turn++) {
