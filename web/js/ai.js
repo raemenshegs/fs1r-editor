@@ -72,7 +72,7 @@ export function systemPrompt() {
   return `You are the sound-design assistant inside an editor for the Yamaha FS1R (FM + formant synthesizer, 1998). You help the user design and understand patches. You can change the patch directly with tools; every change is sent to the synth so the user hears it right away.
 
 How to work:
-- Read the current patch summary before changing anything. Keep what the user likes and say what you changed.
+- Each user message starts with the live patch as it is at that moment (the user may have edited it by hand). Read it before changing anything. Keep what the user likes and say what you changed.
 - Make a small number of purposeful changes per step, then tell the user what to listen for and invite feedback. For a from-scratch sound, it's fine to set up the whole skeleton (algorithm, ratios, levels, envelopes) in one step.
 - Explain in plain musical terms first, theory second. The user wants to learn FM and formant synthesis, so brief explanations of *why* are welcome.
 - Silence unused operators (vLevel=0, uLevel=0) so they don't add mud.
@@ -102,6 +102,18 @@ export class Assistant {
   set model(m) { try { localStorage.setItem("fs1r.model", m); } catch {} }
   reset() { this.messages = []; }
 
+  // Drop Claude's earlier reasoning blocks from the history (used only to recover from a rejected history)
+  stripThinking() {
+    for (const m of this.messages) if (m.role === "assistant" && Array.isArray(m.content))
+      m.content = m.content.filter(b => b.type !== "thinking" && b.type !== "redacted_thinking");
+  }
+  async callSafe() {
+    try { return await this.call(); }
+    catch (e) {
+      if (e.status === 400 && /thinking|signature/i.test(e.message)) { this.stripThinking(); return await this.call(); }
+      throw e;
+    }
+  }
   async call() {
     if (!this._sys) this._sys = systemPrompt();
     const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -117,23 +129,26 @@ export class Assistant {
         max_tokens: 4096,
         system: [
           { type: "text", text: this._sys, cache_control: { type: "ephemeral" } },
-          { type: "text", text: "=== CURRENT PATCH (live) ===\n" + patchSummary(this.getVoice()) },
         ],
         tools: AI_TOOLS,
         messages: this.messages,
       }),
     });
     const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error?.message || `API error ${res.status}`);
+    if (!res.ok) { const e = new Error(j.error?.message || `API error ${res.status}`); e.status = res.status; throw e; }
     return j;
   }
 
   // Send a user message; onEvent({type:'text'|'changes'|'error', ...}) for UI updates
   async send(text, onEvent) {
     if (!this.apiKey) throw new Error("Add your Anthropic API key in AI settings first.");
-    this.messages.push({ role: "user", content: text });
+    // The live patch travels with each user message, so the system prompt never changes
+    this.messages.push({ role: "user", content: [
+      { type: "text", text: "=== CURRENT PATCH (live, as of this message) ===\n" + patchSummary(this.getVoice()) },
+      { type: "text", text },
+    ] });
     for (let turn = 0; turn < 8; turn++) {
-      const r = await this.call();
+      const r = await this.callSafe();
       this.messages.push({ role: "assistant", content: r.content });
       for (const b of r.content) if (b.type === "text" && b.text.trim()) onEvent({ type: "text", text: b.text });
       const uses = r.content.filter(b => b.type === "tool_use");
