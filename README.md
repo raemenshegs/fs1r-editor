@@ -9,7 +9,7 @@ An editor, librarian and AI sound-design assistant for the Yamaha FS1R (FM + for
 - **Hints:** the `? hints` button explains whatever control you hover. The `keyboard` button shows or hides the on-screen keyboard.
 - **Algorithm view:** all 88 algorithms drawn from data, with carriers and modulators colour-coded and mute/solo per operator.
 - **Library:** save, tag and search voices; import and export `.syx`; fetch all 128 internal voices from the FS1R.
-- **AI assistant:** a chat that reads the current patch and edits it through tools, using Claude with your own Anthropic API key. Its knowledge comes from `web/knowledge/fs1r-sound-design.md`.
+- **AI assistant:** a chat that reads the current patch and edits it through tools. Choose the provider under ⚙: **Claude** (your Anthropic API key; Haiku by default to keep costs low) or **Groq** (free key from console.groq.com; free use is rate-limited, and the assistant waits and retries when a limit is hit). Its knowledge comes from `web/knowledge/fs1r-sound-design.md`; Groq gets a shorter version to fit its free-tier limits.
 
 ## Run it
 
@@ -49,7 +49,8 @@ web/js/hints.js       hover-hint text
 web/js/algorithms.js  88 algorithm topologies
 web/knowledge/        sound-design notes the assistant loads
 tools/build-web.mjs   bundles web/ into dist/fs1r-editor.html
-electron/main.js      Mac app shell (grants MIDI + SysEx)
+electron/main.js      Mac app shell (grants MIDI + SysEx; makes AI requests for the page)
+electron/preload.js   exposes only the AI request bridge to the page
 ```
 
 ## Status

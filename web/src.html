@@ -321,7 +321,7 @@ dialog h3{font-size:20px}
   </section>
 
   <section id="chat">
-    <div class="chathead"><b>sound assistant</b><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
+    <div class="chathead"><b>sound assistant <span id="aiprov" class="dim" style="font-size:12px"></span></b><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
     <div id="chatlog"></div>
     <div id="chips">
       <button>Explain how this patch works</button>
@@ -346,14 +346,25 @@ dialog h3{font-size:20px}
 <dialog id="aidlg">
   <form method="dialog">
     <h3>assistant settings</h3>
-    <p class="dim">The assistant uses Claude through your own Anthropic API key. The key is stored only on this computer and sent only to api.anthropic.com.</p>
-    <label for="apikey">Anthropic API key</label><input id="apikey" type="password" placeholder="sk-ant-…" autocomplete="off">
-    <label for="model">Model</label>
-    <select id="model">
-      <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest — good for most edits)</option>
-      <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (better sound design, costs more)</option>
-      <option value="claude-opus-5-5">Claude Opus 5.5 (most capable, costs the most)</option>
-    </select>
+    <label for="provider">AI provider</label>
+    <select id="provider"><option value="anthropic">Claude (Anthropic) — best results, paid per use</option><option value="groq">Groq — free tier with limits, simpler results</option></select>
+    <div id="cfg-anthropic">
+      <p class="dim">Uses your own Anthropic API key, stored only on this computer and sent only to api.anthropic.com.</p>
+      <label for="apikey">Anthropic API key</label><input id="apikey" type="password" placeholder="sk-ant-…" autocomplete="off">
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest — good for most edits)</option>
+        <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (better sound design, costs more)</option>
+        <option value="claude-opus-5-5">Claude Opus 5.5 (most capable, costs the most)</option>
+      </select>
+    </div>
+    <div id="cfg-groq" hidden>
+      <p class="dim">Free key from console.groq.com (no card needed). Free use is capped per minute and per day; when a cap is hit the assistant waits and retries. Uses a shorter set of instructions to fit those caps, so expect simpler suggestions than Claude.</p>
+      <label for="groqkey">Groq API key</label><input id="groqkey" type="password" placeholder="gsk_…" autocomplete="off">
+      <label for="groqmodel">Model (any Groq model id that supports tool use)</label>
+      <input id="groqmodel" type="text" list="groqmodels" autocomplete="off">
+      <datalist id="groqmodels"><option value="openai/gpt-oss-120b"></option><option value="openai/gpt-oss-20b"></option><option value="llama-3.3-70b-versatile"></option></datalist>
+    </div>
     <p style="display:flex;flex-direction:row-reverse;gap:8px;justify-content:flex-start;margin-top:16px"><button id="aisave" value="ok" class="primary">save</button><button value="cancel">cancel</button></p>
   </form>
 </dialog>

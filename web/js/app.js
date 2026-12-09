@@ -1023,8 +1023,20 @@ function bind() {
   $("#chatform").addEventListener("submit", e => { e.preventDefault(); if (S.chatBusy) ai.stop(); else sendChat($("#chatin").value); });
   $("#chatin").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat($("#chatin").value); } });
   $$("#chips button").forEach(b => b.onclick = () => sendChat(b.textContent));
-  $("#aisettings").onclick = () => { const d = $("#aidlg"); $("#apikey").value = ai.apiKey; $("#model").value = ai.model; d.showModal(); };
-  $("#aisave").onclick = () => { ai.apiKey = $("#apikey").value.trim(); ai.model = $("#model").value; };
+  const showProv = () => { const g = $("#provider").value === "groq"; $("#cfg-groq").hidden = !g; $("#cfg-anthropic").hidden = g; };
+  $("#provider").onchange = showProv;
+  $("#aisettings").onclick = () => {
+    $("#provider").value = ai.provider; $("#apikey").value = ai.apiKey; $("#model").value = ai.model;
+    $("#groqkey").value = ai.groqKey; $("#groqmodel").value = ai.groqModel; showProv(); $("#aidlg").showModal();
+  };
+  $("#aisave").onclick = () => {
+    const changed = ai.provider !== $("#provider").value;
+    ai.provider = $("#provider").value; ai.apiKey = $("#apikey").value.trim(); ai.model = $("#model").value;
+    ai.groqKey = $("#groqkey").value.trim(); ai.groqModel = $("#groqmodel").value.trim() || "openai/gpt-oss-120b";
+    $("#aiprov").textContent = ai.providerName;
+    if (changed) status(`Assistant now uses ${ai.providerName}.`, "ok");
+  };
+  $("#aiprov").textContent = ai.providerName;
   $("#newchat").onclick = () => { ai.reset(); $("#chatlog").replaceChildren(); $("#chips").hidden = false; };
   $$(".mobnav button").forEach(b => b.onclick = () => { document.body.dataset.pane = b.dataset.pane; $$(".mobnav button").forEach(x => x.classList.toggle("on", x === b)); });
   $("#oct").textContent = octLabel();

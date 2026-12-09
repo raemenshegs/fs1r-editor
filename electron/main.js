@@ -1,5 +1,5 @@
 // Electron shell for the FS1R Editor. Loads the bundled page and allows Web MIDI with SysEx.
-const { app, BrowserWindow, session, shell, Menu } = require("electron");
+const { app, BrowserWindow, session, shell, Menu, ipcMain, net } = require("electron");
 const path = require("path");
 
 const ALLOWED = new Set(["midi", "midiSysex"]);
@@ -9,12 +9,21 @@ function createWindow() {
     width: 1440, height: 900, minWidth: 1000, minHeight: 640,
     title: "FS1R Editor",
     backgroundColor: "#0e1116",
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, "preload.js") },
   });
   win.loadFile(path.join(__dirname, "..", "dist", "fs1r-editor.html"));
   // Open external links in the default browser, not inside the app
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
 }
+
+// AI requests from the page go through here. Only these hosts, only POST, with a 2-minute timeout.
+const AI_HOSTS = new Set(["api.anthropic.com", "api.groq.com"]);
+ipcMain.handle("fs1r:http", async (_e, { url, headers, body }) => {
+  const u = new URL(url);
+  if (u.protocol !== "https:" || !AI_HOSTS.has(u.hostname)) throw new Error("Blocked host: " + u.hostname);
+  const res = await net.fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(120000) });
+  return { status: res.status, headers: Object.fromEntries(res.headers), text: await res.text() };
+});
 
 app.whenReady().then(() => {
   // Grant MIDI + SysEx to our own page only; refuse everything else

@@ -94,6 +94,45 @@ function perfReference() {
     "", "PART PARAMETERS (give part 1-4):", ...PART.map(line)].join("\n");
 }
 
+// ---- OpenAI-format conversion (Groq). The conversation is stored in Anthropic's format.
+function toOpenAI(system, msgs) {
+  const out = [{ role: "system", content: system }];
+  for (const m of msgs) {
+    const blocks = Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }];
+    if (m.role === "assistant") {
+      const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
+      const calls = blocks.filter(b => b.type === "tool_use").map(b => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input || {}) } }));
+      out.push({ role: "assistant", content: text || null, ...(calls.length ? { tool_calls: calls } : {}) });
+    } else {
+      for (const b of blocks.filter(b => b.type === "tool_result")) out.push({ role: "tool", tool_call_id: b.tool_use_id, content: String(b.content) });
+      const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n\n");
+      if (text) out.push({ role: "user", content: text });
+    }
+  }
+  return out;
+}
+function fromOpenAI(j) {
+  const msg = j.choices?.[0]?.message || {}, content = [];
+  if (msg.content) content.push({ type: "text", text: msg.content });
+  for (const c of msg.tool_calls || []) {
+    let input = {}; try { input = JSON.parse(c.function?.arguments || "{}"); } catch { input = { changes: [] }; }
+    content.push({ type: "tool_use", id: c.id || "call_" + Math.random().toString(36).slice(2), name: c.function?.name, input });
+  }
+  return { content, stop_reason: content.some(b => b.type === "tool_use") ? "tool_use" : "end_turn" };
+}
+// A much shorter prompt for providers with small per-minute token limits (Groq free tier)
+export function systemPromptLite() {
+  const ids = list => list.map(p => `${p.id}:${p.list ? p.list.join("|") : p.center !== undefined ? `${p.min - p.center}..${p.max - p.center}` : `${p.min}..${p.max}`}`).join(" ");
+  return `You are the sound-design assistant in a Yamaha FS1R editor (8-operator FM + formant synth). Change the patch with the set_parameters tool; changes go straight to the synth. Each user message starts with the live patch. Make a few purposeful changes, say what changed and what to listen for, keep replies short. You can't hear: ask the user to describe the result.
+FM essentials: carriers (ops with nothing below them in the algorithm) set loudness; modulators set brightness via their vLevel (modulation index, ~doubles every 8 steps). Ratios: 1:1 all harmonics (brass, strings), 1:2 odd harmonics (clarinet), 2:1/3:1 emphasise upper harmonics, non-integer ratios (1.41, 3.5) = bells/metal. Feedback brightens toward saw. Modulator envelope = brightness over time; carrier envelope = loudness. Put velocity (vVel) on modulators for expression. FS1R EG values are TIMES (bigger = slower); levels 0-99. vForm Formant + vMode Fixed + fixedHz = a fixed resonance (vowels: ah 730/1090/2440 Hz, ee 270/2290/3010, oo 300/870/2240). Unvoiced (u*) params are noise bands for breath. Silence unused ops (vLevel=0, uLevel=0). The voice filter needs the part's partFilterSw On.
+Pseudo-params: ratio (op freq ratio, e.g. 1.41), fixedHz (op fixed Hz), noiseHz (noise centre Hz). Give op 1-8 for per-operator params, part 1-4 for part* params. Use display values (signed for +/- params, labels for lists).
+VOICE: ${ids(COMMON.filter(p => !/^(formant|fm)Ctl|^fseq|^carrierCorr/.test(p.id)))}
+OP voiced: ${ids(VOICED)}
+OP noise: ${ids(UNVOICED)}
+PERF/FX: ${ids(PERF_FX.filter(p => /Type|Return|Level$|Send|Gain/.test(p.id)))} — effect-type params revP1.., varP1.., insP1.. are listed with their meaning in the patch.
+PART: ${ids(PART.filter(p => /Volume|Pan|FilterSw|InsSw|RevSend|VarSend|Attack|Release|Formant|Fm$|Cutoff|Reso|NoteShift|Detune|Mono|Porta/.test(p.id)))}`;
+}
+
 export function systemPrompt() {
   return `You are the sound-design assistant inside an editor for the Yamaha FS1R (FM + formant synthesizer, 1998). You help the user design and understand patches. You can change the patch directly with tools; every change is sent to the synth so the user hears it right away.
 
@@ -125,10 +164,19 @@ export class Assistant {
     this.messages = [];
     this._sys = null;
   }
-  get apiKey() { try { return localStorage.getItem("fs1r.apiKey") || ""; } catch { return ""; } }
-  set apiKey(k) { try { localStorage.setItem("fs1r.apiKey", k); } catch {} }
-  get model() { try { return localStorage.getItem("fs1r.model") || "claude-haiku-5-5"; } catch { return "claude-haiku-5-5"; } }
-  set model(m) { try { localStorage.setItem("fs1r.model", m); } catch {} }
+  _get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }
+  _set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+  get provider() { return this._get("fs1r.provider", "anthropic"); }
+  set provider(v) { this._set("fs1r.provider", v); this._sys = null; }
+  get apiKey() { return this._get("fs1r.apiKey", ""); }
+  set apiKey(k) { this._set("fs1r.apiKey", k); }
+  get model() { return this._get("fs1r.model", "claude-haiku-5-5"); }
+  set model(m) { this._set("fs1r.model", m); }
+  get groqKey() { return this._get("fs1r.groqKey", ""); }
+  set groqKey(k) { this._set("fs1r.groqKey", k); }
+  get groqModel() { return this._get("fs1r.groqModel", "openai/gpt-oss-120b"); }
+  set groqModel(m) { this._set("fs1r.groqModel", m); }
+  get providerName() { return this.provider === "groq" ? "Groq · " + this.groqModel.replace(/^.*\//, "") : "Claude · " + this.model.replace(/^claude-/, ""); }
   reset() { this.messages = []; }
 
   // Drop Claude's earlier reasoning blocks from the history (used only to recover from a rejected history)
@@ -136,17 +184,34 @@ export class Assistant {
     for (const m of this.messages) if (m.role === "assistant" && Array.isArray(m.content))
       m.content = m.content.filter(b => b.type !== "thinking" && b.type !== "redacted_thinking");
   }
-  async callSafe() {
-    try { return await this.call(); }
-    catch (e) {
-      if (e.status === 400 && /thinking|signature/i.test(e.message)) { this.stripThinking(); return await this.call(); }
-      throw e;
+  async callSafe(onEvent) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.call(); }
+      catch (e) {
+        if (e.status === 400 && /thinking|signature/i.test(e.message)) { this.stripThinking(); return await this.call(); }
+        if (e.status === 429 && attempt < 4 && !this._stopped) {
+          const wait = Math.min(65, Math.ceil(e.retryAfter || 20));
+          onEvent?.({ type: "status", text: `${this.provider === "groq" ? "Groq's free" : "the"} rate limit was hit — waiting ${wait}s, then retrying` });
+          await new Promise(r => setTimeout(r, wait * 1000));
+          continue;
+        }
+        if (e.status === 429) e.message = (this.provider === "groq" ? "Groq's free-tier limit is used up for now (per minute or per day). Try again later, or switch to Claude in ⚙. " : "") + e.message;
+        throw e;
+      }
     }
   }
   // Messages as sent: drop our private markers, and mark the end of the history for prompt caching
   // so each step of a multi-step answer re-reads the earlier part at the cached (much cheaper) rate.
-  wireMessages() {
-    const msgs = this.messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(({ snapshot, ...b }) => b) } : m);
+  wireMessages(lite = false) {
+    let src = this.messages;
+    if (lite) {
+      // keep the last few exchanges only, starting at a plain user message (not a tool result)
+      let i = Math.max(0, src.length - 10);
+      while (i > 0 && !(src[i].role === "user" && Array.isArray(src[i].content) && src[i].content[0]?.snapshot !== undefined)) i--;
+      src = src.slice(i);
+    }
+    const msgs = src.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(({ snapshot, ...b }) => b) } : m);
+    if (lite) return msgs;
     const last = msgs[msgs.length - 1];
     if (last && Array.isArray(last.content) && last.content.length) {
       const i = last.content.length - 1; last.content[i] = { ...last.content[i], cache_control: { type: "ephemeral" } };
@@ -155,7 +220,7 @@ export class Assistant {
   }
   stop() { this._stopped = true; if (this._abort) this._abort(); }
   async call() {
-    if (!this._sys) this._sys = systemPrompt();
+    if (!this._sys) this._sys = this.provider === "groq" ? systemPromptLite() : systemPrompt();
     // Each request gets 2 minutes; Stop aborts it immediately
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort("timeout"), 120000);
@@ -168,16 +233,24 @@ export class Assistant {
     } finally { clearTimeout(timer); this._abort = null; }
     return this._read(res);
   }
+  async _http(url, headers, body, signal) {
+    if (window.fs1r?.http) {
+      const r = await Promise.race([window.fs1r.http({ url, headers, body }), new Promise((_, rej) => signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")), { once: true }))]);
+      return { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: k => r.headers[k.toLowerCase()] ?? null }, json: async () => JSON.parse(r.text || "{}") };
+    }
+    return fetch(url, { method: "POST", headers, body, signal });
+  }
   _fetch(signal) {
-    return fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST", signal,
-      headers: {
+    if (this.provider === "groq") return this._http("https://api.groq.com/openai/v1/chat/completions",
+      { "content-type": "application/json", authorization: "Bearer " + this.groqKey },
+      JSON.stringify({ model: this.groqModel, max_tokens: 2048, messages: toOpenAI(this._sys, this.wireMessages(true)), tools: AI_TOOLS.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })), tool_choice: "auto" }), signal);
+    return this._http("https://api.anthropic.com/v1/messages", {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true",
       },
-      body: JSON.stringify({
+      JSON.stringify({
         model: this.model,
         max_tokens: 4096,
         system: [
@@ -185,12 +258,20 @@ export class Assistant {
         ],
         tools: AI_TOOLS,
         messages: this.wireMessages(),
-      }),
-    });
+      }), signal);
   }
   async _read(res) {
     const j = await res.json().catch(() => ({}));
-    if (!res.ok) { const e = new Error(j.error?.message || `API error ${res.status}`); e.status = res.status; throw e; }
+    if (!res.ok) {
+      const e = new Error(j.error?.message || `API error ${res.status}`); e.status = res.status;
+      if (res.status === 429) {
+        // Groq's message says e.g. "Please try again in 7.66s" / "in 1m2.5s"; the header may be hidden from the page
+        const m = /try again in (?:(\d+)m)?([\d.]+)s/i.exec(e.message);
+        e.retryAfter = parseFloat(res.headers.get("retry-after")) || (m ? (+(m[1] || 0)) * 60 + parseFloat(m[2]) : 20);
+      }
+      throw e;
+    }
+    if (this.provider === "groq") return fromOpenAI(j);
     return j;
   }
 
@@ -203,7 +284,7 @@ export class Assistant {
     catch (e) { this.messages.length = mark; throw e; }
   }
   async _send(text, onEvent) {
-    if (!this.apiKey) throw new Error("Add your Anthropic API key in AI settings first.");
+    if (this.provider === "groq" ? !this.groqKey : !this.apiKey) throw new Error(`Add your ${this.provider === "groq" ? "Groq" : "Anthropic"} API key in the assistant settings (⚙) first.`);
     // The live patch travels with each user message, so the system prompt never changes
     // Only the newest snapshot of the patch is kept in full: older ones are shortened, so long chats stay cheap
     for (const m of this.messages) if (m.role === "user" && Array.isArray(m.content) && m.content[0]?.snapshot) m.content[0] = { type: "text", text: "[earlier patch snapshot omitted — see the latest one]", snapshot: true };
@@ -214,7 +295,7 @@ export class Assistant {
     for (let turn = 0; turn < 8; turn++) {
       if (this._stopped) throw new Error("Stopped.");
       onEvent({ type: "status", text: turn ? "working on the next step" : "asking Claude" });
-      const r = await this.callSafe();
+      const r = await this.callSafe(onEvent);
       this.messages.push({ role: "assistant", content: r.content });
       for (const b of r.content) if (b.type === "text" && b.text.trim()) onEvent({ type: "text", text: b.text });
       const uses = r.content.filter(b => b.type === "tool_use");
