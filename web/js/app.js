@@ -190,7 +190,8 @@ function endChange(id) {
 function bindKnobs(root) {
   let drag = null;
   root.addEventListener("pointerdown", e => {
-    const k = e.target.closest(".knob"); if (!k || e.button !== 0) return;
+    // only the dial itself grabs the pointer, not the value or name
+    const k = e.target.closest(".knob"); if (!k || e.button !== 0 || !e.target.closest("svg")) return;
     e.preventDefault(); k.focus(); k.setPointerCapture(e.pointerId);
     drag = { k, id: k.dataset.id, op: +k.dataset.op, y: e.clientY, raw: S.voice.get(k.dataset.id, +k.dataset.op) };
     k.classList.add("drag");
@@ -204,11 +205,22 @@ function bindKnobs(root) {
   });
   const end = () => { if (!drag) return; drag.k.classList.remove("drag"); endChange(drag.id); drag = null; };
   root.addEventListener("pointerup", end); root.addEventListener("pointercancel", end);
+  // Scroll wheel: a dial only takes over when the wheel gesture starts on it.
+  // A page scroll that passes over a dial keeps scrolling the page.
+  let pageScrollUntil = 0, wheelAcc = 0, wheelKnob = null;
   root.addEventListener("wheel", e => {
-    const k = e.target.closest(".knob"); if (!k) return;
+    const k = e.target.closest(".knob"), onDial = k && e.target.closest("svg");
+    const now = performance.now();
+    if (!onDial || (now < pageScrollUntil && wheelKnob !== k)) { pageScrollUntil = now + 350; wheelKnob = null; wheelAcc = 0; return; }
     e.preventDefault();
+    if (wheelKnob !== k) { wheelKnob = k; wheelAcc = 0; }
+    pageScrollUntil = now + 350;
+    // normalise mouse wheels (big deltas) and trackpads (many small ones): ~40px per step
+    wheelAcc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+    const steps = Math.trunc(wheelAcc / 40); if (!steps) return;
+    wheelAcc -= steps * 40;
     const id = k.dataset.id, op = +k.dataset.op;
-    change(id, op, S.voice.get(id, op) + (e.deltaY < 0 ? 1 : -1));
+    change(id, op, S.voice.get(id, op) - steps);
   }, { passive: false });
   root.addEventListener("keydown", e => {
     const k = e.target.closest(".knob"); if (!k) return;

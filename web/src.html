@@ -81,9 +81,10 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 /* knobs */
 .krow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-start;margin:6px 0}
 .krow.eight{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px}
-.knob{--s:58px;display:flex;flex-direction:column;align-items:center;gap:1px;width:max(72px,calc(var(--s) + 26px));cursor:ns-resize;touch-action:none;user-select:none;border-radius:10px;padding:2px 0}
+.knob{--s:58px;display:flex;flex-direction:column;align-items:center;gap:1px;width:max(72px,calc(var(--s) + 26px));cursor:default;touch-action:none;user-select:none;border-radius:10px;padding:2px 0}
 .knob.lg{--s:78px} .knob.sm{--s:46px} .knob.xs{--s:38px}
-.knob svg{width:var(--s);height:var(--s);display:block}
+.knob svg{width:var(--s);height:var(--s);display:block;cursor:ns-resize}
+.knob output{cursor:text}
 .knob .kcap{fill:var(--knob)} .knob .ktrack{fill:none;stroke:var(--line);stroke-width:4;stroke-linecap:round}
 .knob .kval{fill:none;stroke:var(--kc);stroke-width:4;stroke-linecap:round} .knob .kind{stroke:var(--ink);stroke-width:3;stroke-linecap:round}
 .knob output{font-family:var(--lcdf);font-size:20px;line-height:1}
