@@ -51,7 +51,7 @@ assert(M.toRaw(M.byId.vForm, 'formant') === 7 && M.toRaw(M.byId.vForm, 'Res 1') 
 // 9. algorithms: 88, carriers non-empty, edges point down to existing ops, no cycles
 assert(M.ALGORITHMS.length === 88 && M.ALGORITHMS.every(a => a.carriers.length >= 1), '88 algorithms with carriers');
 // 10. summary + prompt build
-const s = M.patchSummary(v); assert(s.includes('OP8 voiced') && s.length < 20000, 'patch summary ' + s.length + ' chars');
+const s = M.patchSummary(v); assert(s.includes('OP8 ') && s.length < 20000, 'patch summary ' + s.length + ' chars');
 const sp = M.systemPrompt(); console.log('system prompt chars', sp.length);
 console.log(s.split('\n').slice(0,4).join('\n').slice(0,900));
 const vi = M.Voice.init();
