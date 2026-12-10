@@ -80,7 +80,7 @@ export class FS1RMidi {
   sendChange(c) { if (c) this.paramChange(c.hh, c.mm, c.ll, c.value); }
   cc(num, value) { this.send([0xB0 | this.channel, num & 127, value & 127]); }
   // Paced request with one retry: the FS1R needs a moment between dumps
-  async _paced(hh, ll, timeoutMs = 3000) {
+  async _paced(hh, ll, timeoutMs = 8000) { // the FS1R can take a few seconds to answer
     for (let tries = 0; ; tries++) {
       await sleep(tries ? 400 : 60);
       try { return await this.request(hh, 0, ll, timeoutMs, true); } catch (e) { if (tries) throw e; }

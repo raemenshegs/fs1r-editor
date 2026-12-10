@@ -901,7 +901,7 @@ async function runFetch() {
   if (!jobs.length) return;
   const isPreset = j => j.t === "pvoice" || j.t === "pperf", presets = jobs.some(isPreset);
   S.fetching = true; S.fetchStop = false; $("#libfetch").textContent = "stop fetch"; $("#libfetch").classList.add("busy");
-  const recent = []; let backup = null, added = 0, skipped = 0, at = 0, failed = null, lastData = null, sameRun = 0;
+  const recent = [], missed = []; let misses = 0, lastErr = "", backup = null, added = 0, skipped = 0, at = 0, failed = null, lastData = null, sameRun = 0;
   const t0 = Date.now();
   try {
     if (presets) {
@@ -919,7 +919,7 @@ async function runFetch() {
       const j = jobs[k], done = Date.now() - t0, left = k ? done / k * (jobs.length - k) / 1000 : jobs.slice(k).reduce((t, x) => t + FETCH_SECS[x.t], 0);
       status(`Fetching ${j.label} (${k + 1}/${jobs.length}) · ${mmss(left)} left`);
       let m;
-      try { m = await j.run(); } catch (e) { failed = `${j.label}: ${e.message}`; break; }
+      try { m = await j.run(); misses = 0; } catch (e) { missed.push(j.label); lastErr = e.message; if (++misses >= 3) { failed = `${j.label}: ${e.message} (3 in a row, so the FS1R seems to have stopped answering)`; break; } continue; }
       let item;
       if (j.t === "voice" || j.t === "pvoice") { const v = Voice.fromBulk(m); item = libItem("voice", v.name, v.d, { category: v.get("category") }); if (skipInit && /^init ?voice$/i.test(v.name.trim())) item = null; }
       else if (j.t === "perf" || j.t === "pperf") { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); item = libItem("perf", p.name, p.d); if (skipInit && /^init ?perf/i.test(p.name.trim())) item = null; }
@@ -945,7 +945,9 @@ async function runFetch() {
   S.fetching = false; $("#libfetch").textContent = "fetch from fs1r"; $("#libfetch").classList.remove("busy");
   saveLib(); renderLibrary();
   const summary = `Fetched ${added} patch${added === 1 ? "" : "es"}` + (skipped ? `, skipped ${skipped} empty Init slot${skipped === 1 ? "" : "s"}` : "") + (backup ? ". The FS1R's performance edit buffer was put back" : "");
+  const missNote = missed.length && !failed ? `. ${missed.length} didn't arrive (${missed.slice(0, 4).join(", ")}${missed.length > 4 ? "…" : ""}: ${lastErr}); fetch again to fill them in` : "";
   if (failed) status(`${summary}. Stopped at ${failed}`, "err");
+  else if (missNote) status(summary + missNote + ".", "err");
   else status(summary + (S.fetchStop ? " (stopped)." : "."), "ok");
 }
 
