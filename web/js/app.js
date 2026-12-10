@@ -763,12 +763,24 @@ function renderEditor() {
   renderHeader(); updatePanel();
 }
 const KIND_LABEL = { voice: "voice", perf: "perf", fseq: "fseq" };
-function renderLibrary() {
+function libShown() {
   const q = S.libFilter.toLowerCase(), kind = S.libKind;
+  return S.library.map((it, i) => ({ it, i })).filter(({ it }) => (kind === "all" || (it.kind || "voice") === kind) &&
+    (!q || (it.name + " " + (it.tags || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
+}
+function deleteShown() {
+  const items = libShown(); if (!items.length) return;
+  const filtered = S.libFilter || S.libKind !== "all";
+  if (!confirm(filtered ? `Delete the ${items.length} item${items.length > 1 ? "s" : ""} shown from the library?` : `Nothing is filtered, so this deletes your whole library (${items.length} items). Continue?`)) return;
+  const gone = new Set(items.map(x => x.i)); S.library = S.library.filter((_, i) => !gone.has(i)); S.selectedLib = null;
+  saveLib(); renderLibrary(); status(`Deleted ${gone.size} item${gone.size > 1 ? "s" : ""} from the library. (Nothing on the FS1R was changed.)`, "ok");
+}
+function renderLibrary() {
+  const kind = S.libKind;
   const list = $("#liblist"); list.replaceChildren();
   $$("#libkinds button").forEach(b => { const on = b.dataset.kind === kind; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-  const items = S.library.map((it, i) => ({ it, i })).filter(({ it }) => (kind === "all" || (it.kind || "voice") === kind) &&
-    (!q || (it.name + " " + (it.tags || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
+  const items = libShown();
+  $("#libdel").textContent = items.length === S.library.length ? "delete all" : `delete ${items.length} shown`; $("#libdel").disabled = !items.length;
   if (!items.length) list.append(h("p", { class: "hint pad" }, S.library.length ? "No matches." : "Your library is empty. Save the current voice, import a .syx file, or fetch from the FS1R."));
   for (const { it, i } of items.slice(0, S.libShow)) {
     const k = it.kind || "voice";
@@ -1194,6 +1206,7 @@ function bind() {
   $("#libexport").onclick = () => { const v = S.library.filter(it => (it.kind || "voice") === "voice"); if (!v.length) return; exportSyx(v.slice(0, 128).map(it => new Voice(unb64(it.data))), "fs1r-library.syx"); };
   $("#exportone").onclick = () => exportSyx([S.voice], (S.voice.name || "voice").replace(/\W+/g, "_") + ".syx");
   $("#libfetch").onclick = openFetch;
+  $("#libdel").onclick = deleteShown;
   $("#fetchdlg").addEventListener("change", updateFetchEstimate);
   $$("#fetchdlg [data-all]").forEach(b => b.onclick = () => { const boxes = $$(`#fetchdlg input[name^=${b.dataset.all}]`), on = !boxes.every(c => c.checked); boxes.forEach(c => c.checked = on); updateFetchEstimate(); });
   $("#fetchgo").onclick = () => { $("#fetchdlg").close(); runFetch(); };
