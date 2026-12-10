@@ -867,7 +867,8 @@ async function sendChat(text) {
   $("#chatin").value = ""; $("#chips").hidden = true;
   chatMsg("user", esc(text));
   const thinking = chatMsg("ai thinking", "");
-  const t0 = Date.now(); let step = "asking Claude";
+  const who = ai.provider === "groq" ? "Groq" : "Claude", via = ai.providerName.toLowerCase();
+  const t0 = Date.now(); let step = "asking " + who;
   const tick = () => { thinking.textContent = `${step}… ${Math.round((Date.now() - t0) / 1000)}s`; };
   tick(); const timer = setInterval(tick, 1000);
   S.chatBusy = true; $("#chatsend").textContent = "stop"; $("#chatsend").classList.remove("primary");
@@ -876,8 +877,8 @@ async function sendChat(text) {
   status("Assistant is working…");
   try {
     await ai.send(text, ev => {
-      if (ev.type === "status") { step = ev.text; tick(); }
-      if (ev.type === "text") { chatMsg("ai", md(ev.text)); $("#chatlog").append(thinking); }
+      if (ev.type === "status") { step = ev.text.replace(/^asking Claude/, "asking " + who); tick(); }
+      if (ev.type === "text") { chatMsg("ai", md(ev.text) + `<span class="via">via ${esc(via)}</span>`); $("#chatlog").append(thinking); }
       if (ev.type === "changes") { changedAny = true; chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => l.id ? `<li><button type="button" class="golink" data-go-id="${l.id}" data-go-op="${l.op}" title="Show this control">${esc(l.text)}</button></li>` : `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
     });
     status("Assistant done.", "ok");
@@ -1083,20 +1084,22 @@ function bind() {
   $("#chatform").addEventListener("submit", e => { e.preventDefault(); if (S.chatBusy) ai.stop(); else sendChat($("#chatin").value); });
   $("#chatin").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat($("#chatin").value); } });
   $$("#chips button").forEach(b => b.onclick = () => sendChat(b.textContent));
+  // Provider: switch in the chat header, or the settings box; every change is saved immediately
   const showProv = () => { const g = $("#provider").value === "groq"; $("#cfg-groq").hidden = !g; $("#cfg-anthropic").hidden = g; };
-  $("#provider").onchange = showProv;
+  const showSwitch = () => $$("#provsw button").forEach(b => { const on = b.dataset.prov === ai.provider; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = on ? ai.providerName : "Switch the assistant to " + b.textContent; });
+  const setProvider = v => { if (ai.provider === v) return; ai.provider = v; showSwitch(); status(`Assistant now uses ${ai.providerName}.`, "ok"); };
+  $$("#provsw button").forEach(b => b.onclick = () => setProvider(b.dataset.prov));
+  $("#provider").onchange = () => { showProv(); setProvider($("#provider").value); };
+  $("#apikey").addEventListener("input", e => ai.apiKey = e.target.value.trim());
+  $("#model").addEventListener("change", e => { ai.model = e.target.value; showSwitch(); });
+  $("#groqkey").addEventListener("input", e => ai.groqKey = e.target.value.trim());
+  $("#groqmodel").addEventListener("input", e => { ai.groqModel = e.target.value.trim() || "openai/gpt-oss-120b"; showSwitch(); });
   $("#aisettings").onclick = () => {
     $("#provider").value = ai.provider; $("#apikey").value = ai.apiKey; $("#model").value = ai.model;
     $("#groqkey").value = ai.groqKey; $("#groqmodel").value = ai.groqModel; showProv(); $("#aidlg").showModal();
   };
-  $("#aisave").onclick = () => {
-    const changed = ai.provider !== $("#provider").value;
-    ai.provider = $("#provider").value; ai.apiKey = $("#apikey").value.trim(); ai.model = $("#model").value;
-    ai.groqKey = $("#groqkey").value.trim(); ai.groqModel = $("#groqmodel").value.trim() || "openai/gpt-oss-120b";
-    $("#aiprov").textContent = ai.providerName;
-    if (changed) status(`Assistant now uses ${ai.providerName}.`, "ok");
-  };
-  $("#aiprov").textContent = ai.providerName;
+  $("#aidlg").addEventListener("close", showSwitch);
+  showSwitch();
   $("#newchat").onclick = () => { ai.reset(); $("#chatlog").replaceChildren(); $("#chips").hidden = false; };
   $$(".mobnav button").forEach(b => b.onclick = () => { document.body.dataset.pane = b.dataset.pane; $$(".mobnav button").forEach(x => x.classList.toggle("on", x === b)); });
   $("#oct").textContent = octLabel();
