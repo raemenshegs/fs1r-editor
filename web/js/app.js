@@ -877,7 +877,7 @@ async function sendChat(text) {
   status("Assistant is working…");
   try {
     await ai.send(text, ev => {
-      if (ev.type === "status") { step = ev.text.replace(/^asking Claude/, "asking " + who); tick(); }
+      if (ev.type === "status") { step = ev.text; tick(); }
       if (ev.type === "text") { chatMsg("ai", md(ev.text) + `<span class="via">via ${esc(via)}</span>`); $("#chatlog").append(thinking); }
       if (ev.type === "changes") { changedAny = true; chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => l.id ? `<li><button type="button" class="golink" data-go-id="${l.id}" data-go-op="${l.op}" title="Show this control">${esc(l.text)}</button></li>` : `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
     });

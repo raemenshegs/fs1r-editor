@@ -176,6 +176,7 @@ export class Assistant {
   set groqKey(k) { this._set("fs1r.groqKey", k); }
   get groqModel() { return this._get("fs1r.groqModel", "openai/gpt-oss-120b"); }
   set groqModel(m) { this._set("fs1r.groqModel", m); }
+  get who() { return this.provider === "groq" ? "Groq" : "Claude"; }
   get providerName() { return this.provider === "groq" ? "Groq · " + this.groqModel.replace(/^.*\//, "") : "Claude · " + this.model.replace(/^claude-/, ""); }
   reset() { this.messages = []; }
 
@@ -228,8 +229,8 @@ export class Assistant {
     let res;
     try { res = await this._fetch(ctl.signal); }
     catch (e) {
-      if (ctl.signal.aborted) throw new Error(ctl.signal.reason === "timeout" ? "No answer from Claude after 2 minutes. Check your internet connection and try again." : "Stopped.");
-      throw new Error("Couldn't reach Claude (" + (e.message || "network error") + "). Check your internet connection.");
+      if (ctl.signal.aborted) throw new Error(ctl.signal.reason === "timeout" ? "No answer from " + this.who + " after 2 minutes. Check your internet connection and try again." : "Stopped.");
+      throw new Error("Couldn't reach " + this.who + " (" + (e.message || "network error") + "). Check your internet connection.");
     } finally { clearTimeout(timer); this._abort = null; }
     return this._read(res);
   }
@@ -294,7 +295,7 @@ export class Assistant {
     ] });
     for (let turn = 0; turn < 8; turn++) {
       if (this._stopped) throw new Error("Stopped.");
-      onEvent({ type: "status", text: turn ? "working on the next step" : "asking Claude" });
+      onEvent({ type: "status", text: turn ? "working on the next step" : "asking " + this.who });
       const r = await this.callSafe(onEvent);
       this.messages.push({ role: "assistant", content: r.content });
       for (const b of r.content) if (b.type === "text" && b.text.trim()) onEvent({ type: "text", text: b.text });
