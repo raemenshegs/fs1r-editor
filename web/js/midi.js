@@ -60,12 +60,14 @@ export class FS1RMidi {
   writeVoiceToInternal(voice, slot) { this.send(voice.toBulk(this.deviceId, 0x51, 0, slot)); }
 
   // Dump request: F0 43 2n 5E hh mm ll F7 ; resolves with the bulk message
-  request(hh, mm, ll, timeoutMs = 2000) {
+  // loose: accept any reply with this address-high byte, whatever the low address (some units answer
+  // an internal-voice request with a different voice-number byte)
+  request(hh, mm, ll, timeoutMs = 2000, loose = false) {
     if (!this.output) return Promise.reject(new Error("No MIDI output selected"));
     if (!this.input) return Promise.reject(new Error("Select the MIDI input the FS1R is connected to"));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending = null; reject(new Error("No reply from the FS1R. Check MIDI cables, Device No., and that 'Rcv SysEx' is on.")); }, timeoutMs);
-      this.pending = { match: m => m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E && m[6] === hh && m[8] === ll, resolve, timer };
+      this.pending = { match: m => m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E && m[6] === hh && (loose || m[8] === ll), resolve, timer };
       this.send([0xF0, 0x43, 0x20 | this.deviceId, 0x5E, hh, mm, ll, 0xF7]);
     });
   }
@@ -76,7 +78,13 @@ export class FS1RMidi {
   // A performance / part / system parameter change ({hh, mm, ll, value} from the model)
   sendChange(c) { if (c) this.paramChange(c.hh, c.mm, c.ll, c.value); }
   cc(num, value) { this.send([0xB0 | this.channel, num & 127, value & 127]); }
-  requestInternalVoice(n) { return this.request(0x51, 0, n); }
+  async requestInternalVoice(n) {
+    // the FS1R needs a moment between dumps; retry once before giving up
+    for (let tries = 0; ; tries++) {
+      await new Promise(r => setTimeout(r, tries ? 400 : 60));
+      try { return await this.request(0x51, 0, n, 3000, true); } catch (e) { if (tries) throw e; }
+    }
+  }
 
   _recv(data) {
     if (data[0] !== 0xF0 || !this.pending) return;

@@ -814,6 +814,7 @@ async function fetchBank() {
     try { const m = await midi.requestInternalVoice(n); got.push(Voice.fromBulk(m)); }
     catch (e) { status(`Stopped at voice ${n + 1}: ${e.message}`, "err"); break; }
   }
+  if (got.length > 1 && got.every(v => v.d.join() === got[0].d.join())) status(`The FS1R sent the same voice ${got.length} times. Check that Memory Protect / Rcv SysEx are set and try again.`, "err");
   got.reverse().forEach((v, i) => addToLib(v, { tags: `INT ${got.length - i}` }));
   saveLib(); renderLibrary();
   if (got.length) status(`Added ${got.length} voices to the library.`, "ok");
