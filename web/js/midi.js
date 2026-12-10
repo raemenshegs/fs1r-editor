@@ -1,3 +1,4 @@
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Web MIDI connection to the FS1R: parameter changes (throttled + coalesced), bulk dumps, notes.
 
 export class FS1RMidi {
@@ -78,13 +79,36 @@ export class FS1RMidi {
   // A performance / part / system parameter change ({hh, mm, ll, value} from the model)
   sendChange(c) { if (c) this.paramChange(c.hh, c.mm, c.ll, c.value); }
   cc(num, value) { this.send([0xB0 | this.channel, num & 127, value & 127]); }
-  async requestInternalVoice(n) {
-    // the FS1R needs a moment between dumps; retry once before giving up
+  // Paced request with one retry: the FS1R needs a moment between dumps
+  async _paced(hh, ll, timeoutMs = 3000) {
     for (let tries = 0; ; tries++) {
-      await new Promise(r => setTimeout(r, tries ? 400 : 60));
-      try { return await this.request(0x51, 0, n, 3000, true); } catch (e) { if (tries) throw e; }
+      await sleep(tries ? 400 : 60);
+      try { return await this.request(hh, 0, ll, timeoutMs, true); } catch (e) { if (tries) throw e; }
     }
   }
+  requestInternalVoice(n) { return this._paced(0x51, n); }
+  requestInternalPerformance(n) { return this._paced(0x11, n); }
+  // Fseq dumps can be tens of KB (several seconds at MIDI speed)
+  requestInternalFseq(n) { return this._paced(0x61, n, 20000); }
+  // Preset (ROM) voices can't be dumped directly: load one into part 1, then dump part 1's voice
+  async requestPresetVoice(bank, n) {
+    this.paramChange(0x30, 0, 0x01, bank + 1); this.paramChange(0x30, 0, 0x02, n);
+    await sleep(250);
+    return this._paced(0x40, 0);
+  }
+  // Preset performances: select with bank select + program change on the performance channel, then dump
+  async requestPresetPerformance(bank, n, ch) {
+    this.send([0xB0 | ch, 0x00, 0x3F]); this.send([0xB0 | ch, 0x20, 0x41 + bank]); this.send([0xC0 | ch, n]);
+    await sleep(400);
+    return this._paced(0x10, 0);
+  }
+  // Write an Fseq bulk (as received) into internal Fseq slot 0-5
+  writeFseqToInternal(msg, slot) {
+    const m = Array.from(msg); m[2] = this.deviceId; m[6] = 0x61; m[7] = 0; m[8] = slot;
+    let sum = 0; for (let i = 4; i < m.length - 2; i++) sum += m[i];
+    m[m.length - 2] = (128 - (sum & 127)) & 127; this.send(m);
+  }
+
 
   _recv(data) {
     if (data[0] !== 0xF0 || !this.pending) return;

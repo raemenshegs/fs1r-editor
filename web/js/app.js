@@ -27,7 +27,7 @@ const S = {
   undo: [], redo: [],
   muted: new Set(), solo: null,
   library: store.get("fs1r.library", []),
-  libFilter: "", selectedLib: null,
+  libFilter: "", libKind: "all", libShow: 300, selectedLib: null,
   autoSend: store.get("fs1r.autoSend", true),
   octave: 0,
   hints: store.get("fs1r.hints", true), more: store.get("fs1r.more", false), kbd: store.get("fs1r.kbd", true),
@@ -762,18 +762,23 @@ function renderEditor() {
   $("#write").hidden = what !== "voice";
   renderHeader(); updatePanel();
 }
+const KIND_LABEL = { voice: "voice", perf: "perf", fseq: "fseq" };
 function renderLibrary() {
-  const q = S.libFilter.toLowerCase();
+  const q = S.libFilter.toLowerCase(), kind = S.libKind;
   const list = $("#liblist"); list.replaceChildren();
-  const items = S.library.map((it, i) => ({ it, i })).filter(({ it }) => !q || (it.name + " " + (it.tags || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q));
-  if (!items.length) list.append(h("p", { class: "hint pad" }, S.library.length ? "No matches." : "Your library is empty. Save the current voice, import a .syx bank, or fetch the FS1R's internal voices."));
-  for (const { it, i } of items) {
+  $$("#libkinds button").forEach(b => { const on = b.dataset.kind === kind; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  const items = S.library.map((it, i) => ({ it, i })).filter(({ it }) => (kind === "all" || (it.kind || "voice") === kind) &&
+    (!q || (it.name + " " + (it.tags || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
+  if (!items.length) list.append(h("p", { class: "hint pad" }, S.library.length ? "No matches." : "Your library is empty. Save the current voice, import a .syx file, or fetch from the FS1R."));
+  for (const { it, i } of items.slice(0, S.libShow)) {
+    const k = it.kind || "voice";
     list.append(h("div", { class: "libitem" + (S.selectedLib === i ? " sel" : ""), onclick: () => loadLib(i), title: it.notes || "" },
-      h("div", { class: "ln" }, it.name || "(no name)"),
-      h("div", { class: "lm" }, [CATEGORIES[it.category] || "", it.tags].filter(Boolean).join(" · ")),
+      h("div", { class: "ln" }, h("span", { class: "kind k-" + k }, KIND_LABEL[k]), it.name || "(no name)"),
+      h("div", { class: "lm" }, [k === "voice" ? CATEGORIES[it.category] : "", it.tags].filter(Boolean).join(" · ")),
       h("button", { class: "icon del", title: "Delete", onclick: e => { e.stopPropagation(); if (confirm(`Delete "${it.name}" from the library?`)) { S.library.splice(i, 1); saveLib(); renderLibrary(); } } }, "×")));
   }
-  $("#libcount").textContent = S.library.length;
+  if (items.length > S.libShow) list.append(h("button", { class: "more pad", onclick: () => { S.libShow += 300; renderLibrary(); } }, `show more (${items.length - S.libShow} left)`));
+  $("#libcount").textContent = S.library.length + (S.library.length === 1 ? " item" : " items");
 }
 function renderPorts() {
   const { inputs, outputs } = midi.ports();
@@ -789,15 +794,64 @@ function renderPorts() {
 function renderAll() { renderEditor(); renderLibrary(); }
 
 // ------------------------------------------------------------------ library
-function saveLib() { if (!store.set("fs1r.library", S.library)) status("Couldn't save the library in this browser (storage full or blocked).", "err"); }
-function loadLib(i) {
-  pushUndo(); S.selectedLib = i;
-  S.voice = new Voice(unb64(S.library[i].data)); afterLoad();
-  status(`Loaded "${S.voice.name}"${midi.ready && S.autoSend ? " and sent to the FS1R" : ""}`);
+// The library lives in IndexedDB (fetching presets can mean thousands of patches, more than localStorage holds)
+const libDB = {
+  open() { return this._db ??= new Promise((res, rej) => { const r = indexedDB.open("fs1r", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async get(k) { const db = await this.open(); return new Promise((res, rej) => { const r = db.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async put(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+};
+async function loadLibrary() {
+  try {
+    const saved = await libDB.get("library");
+    if (Array.isArray(saved)) S.library = saved;
+    else if (S.library.length) await libDB.put("library", S.library); // first run: move it over from localStorage
+    localStorage.removeItem("fs1r.library");
+  } catch (e) { console.warn("library storage", e); }
   renderLibrary();
 }
-function addToLib(voice, extra = {}) {
-  S.library.unshift({ id: Date.now() + Math.random(), name: voice.name, category: voice.get("category"), tags: "", notes: "", data: b64(voice.d), created: new Date().toISOString(), ...extra });
+function saveLib() { libDB.put("library", S.library).catch(() => status("Couldn't save the library (storage full or blocked).", "err")); }
+function loadLib(i) {
+  const it = S.library[i], k = it.kind || "voice";
+  if (k === "fseq") return writeFseq(it);
+  pushUndo(); S.selectedLib = i;
+  const send = midi.ready && S.autoSend;
+  if (k === "perf") {
+    S.perf = new Performance(unb64(it.data)); savePerf();
+    if (send) midi.sendPerformance(S.perf);
+    if (modeOf(S.tab) === "voice") goMode("perform"); else renderEditor();
+    status(`Loaded performance "${S.perf.name}"${send ? " and sent it to the FS1R" : ""}. Its parts play the voices stored at those bank/number slots on the FS1R.`, "ok");
+  } else {
+    S.voice = new Voice(unb64(it.data)); afterLoad();
+    status(`Loaded "${S.voice.name}"${send ? ` and sent it to part ${midi.part + 1}` : ""}.`, "ok");
+  }
+  renderLibrary();
+}
+async function writeFseq(it) {
+  if (!midi.ready) return status("Connect MIDI to send an Fseq to the FS1R.", "err");
+  const n = await askText(`Write Fseq "${it.name}" to the FS1R`, "", "Internal Fseq slot 1-6. This overwrites that slot on the FS1R.");
+  const slot = parseInt(n, 10); if (!(slot >= 1 && slot <= 6)) return;
+  midi.writeFseqToInternal(unb64(it.data), slot - 1);
+  status(`Wrote Fseq "${it.name}" to internal Fseq ${slot}. Choose it in perform → fseq.`, "ok");
+}
+function libItem(kind, name, data, extra = {}) {
+  return { id: Date.now() + Math.random(), kind, name, tags: "", notes: "", data: b64(data), created: new Date().toISOString(), ...extra };
+}
+function addToLib(voice, extra = {}) { S.library.unshift(libItem("voice", voice.name, voice.d, { category: voice.get("category"), ...extra })); }
+const fseqName = msg => String.fromCharCode(...Array.from(msg.slice(9, 17)).map(c => (c >= 32 && c < 127 ? c : 32))).trim() || "Fseq";
+// Pull every FS1R voice, performance and Fseq bulk out of a .syx file
+function parseSyx(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] !== 0xF0) continue;
+    let j = i + 1; while (j < bytes.length && bytes[j] !== 0xF7) j++;
+    const m = bytes.slice(i, j + 1); i = j;
+    if (m[1] !== 0x43 || (m[2] & 0xF0) !== 0 || m[3] !== 0x5E) continue;
+    const a = m[6];
+    if (((a >= 0x40 && a <= 0x43) || a === 0x51) && m.length >= 9 + VOICE_BYTES + 2) { const v = Voice.fromBulk(m); out.push(libItem("voice", v.name, v.d, { category: v.get("category") })); }
+    else if ((a === 0x10 || a === 0x11) && m.length >= 9 + PERF_BYTES + 2) { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); out.push(libItem("perf", p.name, p.d)); }
+    else if (a === 0x60 || a === 0x61) out.push(libItem("fseq", fseqName(m), m));
+  }
+  return out;
 }
 function exportSyx(voices, filename) {
   const bytes = [];
@@ -805,21 +859,82 @@ function exportSyx(voices, filename) {
   const a = h("a", { href: URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" })), download: filename });
   document.body.append(a); a.click(); a.remove();
 }
-async function fetchBank() {
-  if (!midi.ready) return status("Connect MIDI first.", "err");
-  if (!confirm("Fetch all 128 internal voices from the FS1R into your library? This takes about a minute.")) return;
-  const got = [];
-  for (let n = 0; n < 128; n++) {
-    status(`Fetching internal voice ${n + 1}/128…`);
-    try { const m = await midi.requestInternalVoice(n); got.push(Voice.fromBulk(m)); }
-    catch (e) { status(`Stopped at voice ${n + 1}: ${e.message}`, "err"); break; }
-  }
 
-  got.reverse().forEach((v, i) => addToLib(v, { tags: `INT ${got.length - i}` }));
+// ---- fetch from the FS1R
+const BANKS = "ABCDEFGHIJK".split("");
+const FETCH_SECS = { voice: 2, perf: 2, fseq: 8, pvoice: 2.5, pperf: 2.5 }; // rough, per patch
+function fetchJobs(f) {
+  const jobs = [], r128 = fn => [...Array(128)].map((_, n) => fn(n));
+  if (f.ivoice) jobs.push(...r128(n => ({ t: "voice", src: `voice:INT:${n}`, tag: `INT ${n + 1}`, label: `internal voice ${n + 1}`, run: () => midi.requestInternalVoice(n) })));
+  if (f.iperf) jobs.push(...r128(n => ({ t: "perf", src: `perf:INT:${n}`, tag: `INT ${n + 1}`, label: `internal performance ${n + 1}`, run: () => midi.requestInternalPerformance(n) })));
+  if (f.ifseq) for (let n = 0; n < 6; n++) jobs.push({ t: "fseq", src: `fseq:INT:${n}`, tag: `INT ${n + 1}`, label: `internal Fseq ${n + 1}`, run: () => midi.requestInternalFseq(n) });
+  BANKS.forEach((b, bi) => { if (f["pv" + b]) jobs.push(...r128(n => ({ t: "pvoice", src: `voice:${b}:${n}`, tag: `PRE ${b} ${n + 1}`, label: `preset voice ${b}${n + 1}`, run: () => midi.requestPresetVoice(bi + 1, n) }))); });
+  "ABC".split("").forEach((b, bi) => { if (f["pp" + b]) jobs.push(...r128(n => ({ t: "pperf", src: `perf:${b}:${n}`, tag: `PRE ${b} ${n + 1}`, label: `preset performance ${b}${n + 1}`, run: () => midi.requestPresetPerformance(bi, n, S.fetchCh) }))); });
+  return jobs;
+}
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+function fetchChoices() { const f = {}; $$("#fetchdlg input[type=checkbox]").forEach(c => f[c.name] = c.checked); return f; }
+function updateFetchEstimate() {
+  const jobs = fetchJobs(fetchChoices());
+  $("#fetchest").textContent = jobs.length ? `${jobs.length} patches · about ${mmss(jobs.reduce((t, j) => t + FETCH_SECS[j.t], 0))} min` : "Nothing selected.";
+  $("#fetchgo").disabled = !jobs.length;
+}
+function openFetch() {
+  if (S.fetching) { S.fetchStop = true; status("Stopping after this patch…"); return; }
+  if (!midi.ready) return status("Connect MIDI first.", "err");
+  updateFetchEstimate(); $("#fetchdlg").showModal();
+}
+async function runFetch() {
+  const f = fetchChoices(), skipInit = f.skipinit, jobs = fetchJobs(f);
+  if (!jobs.length) return;
+  const isPreset = j => j.t === "pvoice" || j.t === "pperf", presets = jobs.some(isPreset);
+  S.fetching = true; S.fetchStop = false; $("#libfetch").textContent = "stop fetch"; $("#libfetch").classList.add("busy");
+  const recent = []; let backup = null, added = 0, skipped = 0, at = 0, failed = null, lastData = null, sameRun = 0;
+  const t0 = Date.now();
+  try {
+    if (presets) {
+      status("Saving the FS1R's current performance so it can be put back afterwards…");
+      backup = (await midi.requestPerformance()).slice(9, 9 + PERF_BYTES);
+      if (jobs.some(j => j.t === "pperf")) {
+        if (!S.sysFetched) { const m = await midi.requestSystem(); S.sys = new SystemSettings(m.slice(9, 9 + SYS_BYTES)); S.sysFetched = true; saveSys(); }
+        const ch = S.sys.get("sysPerfCh");
+        if (ch === 17) throw new Error("The FS1R's Performance Ch is Off, so it can't be told to switch to the preset performances. Set it in util → system, or untick the preset performances.");
+        S.fetchCh = ch >= 16 ? 0 : ch;
+      }
+    }
+    for (let k = 0; k < jobs.length; k++) {
+      if (S.fetchStop) break;
+      const j = jobs[k], done = Date.now() - t0, left = k ? done / k * (jobs.length - k) / 1000 : jobs.slice(k).reduce((t, x) => t + FETCH_SECS[x.t], 0);
+      status(`Fetching ${j.label} (${k + 1}/${jobs.length}) · ${mmss(left)} left`);
+      let m;
+      try { m = await j.run(); } catch (e) { failed = `${j.label}: ${e.message}`; break; }
+      let item;
+      if (j.t === "voice" || j.t === "pvoice") { const v = Voice.fromBulk(m); item = libItem("voice", v.name, v.d, { category: v.get("category") }); if (skipInit && /^init ?voice$/i.test(v.name.trim())) item = null; }
+      else if (j.t === "perf" || j.t === "pperf") { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); item = libItem("perf", p.name, p.d); if (skipInit && /^init ?perf/i.test(p.name.trim())) item = null; }
+      else item = libItem("fseq", fseqName(m), m);
+      // presets are selected indirectly; if the unit keeps sending the same patch, it isn't switching
+      const data = m.slice(9, -2).join();
+      if (isPreset(j)) {
+        sameRun = data === lastData ? sameRun + 1 : 0;
+        if (sameRun >= 3) { S.library = S.library.filter(x => !recent.includes(x.src)); added -= recent.length; failed = j.t === "pperf" ? "The FS1R kept sending the same performance, so it isn't switching programs. On the FS1R set Program Change Rcv and Bank Select Rcv to on, put it in PLAY (performance) mode, and try again." : "The FS1R kept sending the same voice, so part 1 isn't switching voices."; break; }
+      }
+      if (!isPreset(j) || !sameRun) recent.length = 0;
+      lastData = data;
+      if (!item) { skipped++; continue; }
+      item.tags = j.tag; item.src = j.src; recent.push(j.src);
+      const old = S.library.findIndex(x => x.src === j.src);
+      if (old >= 0) { S.library[old] = { ...item, tags: S.library[old].tags || item.tags, notes: S.library[old].notes }; }
+      else S.library.splice(at++, 0, item);
+      added++;
+      if (added % 24 === 0) { saveLib(); renderLibrary(); }
+    }
+  } catch (e) { failed = e.message; }
+  if (backup) midi.sendPerformance(new Performance(backup));
+  S.fetching = false; $("#libfetch").textContent = "fetch from fs1r"; $("#libfetch").classList.remove("busy");
   saveLib(); renderLibrary();
-  const names = new Set(got.map(v => v.name.trim()));
-  if (got.length > 1 && names.size === 1) status(`Added ${got.length} voices, but they're all "${[...names][0]}". The FS1R's internal bank may simply be empty (init voices).`, "err");
-  else if (got.length) status(`Added ${got.length} voices to the library (${names.size} different names).`, "ok");
+  const summary = `Fetched ${added} patch${added === 1 ? "" : "es"}` + (skipped ? `, skipped ${skipped} empty Init slot${skipped === 1 ? "" : "s"}` : "") + (backup ? ". The FS1R's performance edit buffer was put back" : "");
+  if (failed) status(`${summary}. Stopped at ${failed}`, "err");
+  else status(summary + (S.fetchStop ? " (stopped)." : "."), "ok");
 }
 
 // ------------------------------------------------------------------ keyboard
@@ -1070,18 +1185,19 @@ function bind() {
   };
   $("#libimport").onclick = () => $("#file").click();
   $("#file").onchange = async e => {
-    let n = 0;
-    for (const f of e.target.files) {
-      const found = parseVoicesFromSyx(new Uint8Array(await f.arrayBuffer()));
-      found.reverse().forEach(({ voice }) => addToLib(voice, { tags: f.name.replace(/\.syx$/i, "") }));
-      n += found.length;
-    }
-    e.target.value = ""; saveLib(); renderLibrary();
-    status(n ? `Imported ${n} voice${n > 1 ? "s" : ""}.` : "No FS1R voices found in that file. (DX7 files: send them to the FS1R directly; it converts them.)", n ? "ok" : "err");
+    const found = [];
+    for (const f of e.target.files) parseSyx(new Uint8Array(await f.arrayBuffer())).forEach(it => found.push({ ...it, tags: f.name.replace(/\.syx$/i, "") }));
+    e.target.value = ""; S.library.unshift(...found); saveLib(); renderLibrary();
+    const c = k => found.filter(x => x.kind === k).length, parts = [["voice", "voice"], ["perf", "performance"], ["fseq", "Fseq"]].map(([k, w]) => c(k) ? `${c(k)} ${w}${c(k) > 1 ? "s" : ""}` : "").filter(Boolean);
+    status(found.length ? `Imported ${parts.join(", ")}.` : "No FS1R voices, performances or Fseqs found in that file. (DX7 files: send them to the FS1R directly; it converts them.)", found.length ? "ok" : "err");
   };
-  $("#libexport").onclick = () => { if (!S.library.length) return; exportSyx(S.library.slice(0, 128).map(it => new Voice(unb64(it.data))), "fs1r-library.syx"); };
+  $("#libexport").onclick = () => { const v = S.library.filter(it => (it.kind || "voice") === "voice"); if (!v.length) return; exportSyx(v.slice(0, 128).map(it => new Voice(unb64(it.data))), "fs1r-library.syx"); };
   $("#exportone").onclick = () => exportSyx([S.voice], (S.voice.name || "voice").replace(/\W+/g, "_") + ".syx");
-  $("#libfetch").onclick = fetchBank;
+  $("#libfetch").onclick = openFetch;
+  $("#fetchdlg").addEventListener("change", updateFetchEstimate);
+  $$("#fetchdlg [data-all]").forEach(b => b.onclick = () => { const boxes = $$(`#fetchdlg input[name^=${b.dataset.all}]`), on = !boxes.every(c => c.checked); boxes.forEach(c => c.checked = on); updateFetchEstimate(); });
+  $("#fetchgo").onclick = () => { $("#fetchdlg").close(); runFetch(); };
+  $$("#libkinds button").forEach(b => b.onclick = () => { S.libKind = b.dataset.kind; S.libShow = 300; renderLibrary(); });
 
   $("#chatlog").addEventListener("click", e => { const b = e.target.closest(".golink"); if (b) reveal(b.dataset.goId, +b.dataset.goOp); });
   $("#chatform").addEventListener("submit", e => { e.preventDefault(); if (S.chatBusy) ai.stop(); else sendChat($("#chatin").value); });
@@ -1110,6 +1226,6 @@ function bind() {
   $("#octup").onclick = () => { S.octave = Math.min(3, S.octave + 1); $("#oct").textContent = octLabel(); };
 }
 
-bind(); buildKeyboard(); renderAll(); setHints(S.hints); setKeyboard(S.kbd);
+bind(); buildKeyboard(); renderAll(); loadLibrary(); setHints(S.hints); setKeyboard(S.kbd);
 if (!midi.supported) status("This browser has no Web MIDI. Open the editor in Chrome or Edge on a computer to talk to the FS1R. Editing, library and AI still work.", "err");
 else navigator.permissions?.query({ name: "midi", sysex: true }).then(p => { if (p.state === "granted") $("#connect").click(); }).catch(() => {});
