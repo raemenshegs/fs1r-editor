@@ -64,13 +64,14 @@ function status(msg, kind = "") { const el = $("#status"); el.textContent = msg;
 const snap = () => ({ v: S.voice.d.slice(), p: S.perf.d.slice() });
 function pushUndo() { S.undo.push(snap()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
 function restore(x) {
+  midi.queue.clear(); // stale knob changes must not land after the restored patch
   const perfChanged = x.p.some((b, i) => b !== S.perf.d[i]);
   S.voice = new Voice(x.v); S.perf = new Performance(x.p); savePerf();
   if (perfChanged && midi.ready) midi.sendPerformance(S.perf);
   afterLoad(true);
 }
-function undo() { if (!S.undo.length) return; S.redo.push(snap()); restore(S.undo.pop()); status("Undone"); }
-function redo() { if (!S.redo.length) return; S.undo.push(snap()); restore(S.redo.pop()); status("Redone"); }
+function undo() { if (!S.undo.length) return; S.redo.push(snap()); restore(S.undo.pop()); status(`Undone (${S.undo.length} more step${S.undo.length === 1 ? "" : "s"} back, ${S.redo.length} to redo)`); }
+function redo() { if (!S.redo.length) return; S.undo.push(snap()); restore(S.redo.pop()); status(`Redone (${S.redo.length} more to redo)`); }
 
 // Set a parameter in the model and on the synth
 function setParam(id, op, raw) {
@@ -144,7 +145,7 @@ function listIndex(p, v) {
 
 // AI tool: apply a list of {param, op, value}
 function aiApply(changes) {
-  pushUndo();
+  if (!S.aiBatch) pushUndo(); // during a chat reply, the snapshot was taken once when the reply started
   const log = [];
   const opName = op => op != null ? `Op${op + 1} ` : "";
   for (const c of changes) {
@@ -262,6 +263,9 @@ function updateControl(id, op) {
 }
 const STRUCTURAL = ["algorithm", "vMode", "vForm", "uMode", "vLevel", "uLevel", "revType", "varType", "insType", "fseqBank", "partBank"];
 function change(id, op, raw, { live = false } = {}) {
+  const p = src(id).p;
+  raw = Math.max(p.min, Math.min(p.max, Math.round(raw)));
+  if (raw === getVal(id, op)) { S.last = { id, op }; updatePanel(); return; } // nothing would change: keep undo/redo as they are
   if (!S._dragUndo) { pushUndo(); S._dragUndo = true; }
   S.last = { id, op };
   if (!setParam(id, op, raw)) { updatePanel(); return; }
@@ -744,6 +748,7 @@ function renderSystem() {
 function renderHeader() {
   $("#vname").value = S.voice.name;
   $("#undo").disabled = !S.undo.length; $("#redo").disabled = !S.redo.length;
+  $("#undo").title = `Undo (Ctrl/Cmd+Z) — ${S.undo.length} step${S.undo.length === 1 ? "" : "s"}`; $("#redo").title = `Redo (Shift+Ctrl/Cmd+Z) — ${S.redo.length} step${S.redo.length === 1 ? "" : "s"}`;
 }
 function renderEditor() {
   const ed = $("#editor"), mode = modeOf(S.tab);
@@ -866,15 +871,19 @@ async function sendChat(text) {
   const tick = () => { thinking.textContent = `${step}… ${Math.round((Date.now() - t0) / 1000)}s`; };
   tick(); const timer = setInterval(tick, 1000);
   S.chatBusy = true; $("#chatsend").textContent = "stop"; $("#chatsend").classList.remove("primary");
+  // the whole reply (however many steps it takes) is one undo step
+  const before = snap(); let changedAny = false; S.aiBatch = true;
   status("Assistant is working…");
   try {
     await ai.send(text, ev => {
       if (ev.type === "status") { step = ev.text; tick(); }
       if (ev.type === "text") { chatMsg("ai", md(ev.text)); $("#chatlog").append(thinking); }
-      if (ev.type === "changes") { chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => l.id ? `<li><button type="button" class="golink" data-go-id="${l.id}" data-go-op="${l.op}" title="Show this control">${esc(l.text)}</button></li>` : `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
+      if (ev.type === "changes") { changedAny = true; chatMsg("changes", (ev.summary ? `<b>${esc(ev.summary)}</b>` : "<b>Changes</b>") + "<ul>" + ev.log.map(l => l.id ? `<li><button type="button" class="golink" data-go-id="${l.id}" data-go-op="${l.op}" title="Show this control">${esc(l.text)}</button></li>` : `<li class="${l.error ? "err" : ""}">${esc(l.text)}</li>`).join("") + "</ul>"); $("#chatlog").append(thinking); }
     });
     status("Assistant done.", "ok");
   } catch (e) { chatMsg("error", esc(e.message)); status(e.message, "err"); }
+  S.aiBatch = false;
+  if (changedAny) { S.undo.push(before); if (S.undo.length > 100) S.undo.shift(); S.redo = []; renderHeader(); }
   clearInterval(timer); thinking.remove();
   S.chatBusy = false; $("#chatsend").textContent = "send"; $("#chatsend").classList.add("primary");
 }
