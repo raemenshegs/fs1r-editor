@@ -94,6 +94,21 @@ function perfReference() {
     "", "PART PARAMETERS (give part 1-4):", ...PART.map(line)].join("\n");
 }
 
+// Smaller models don't always follow the schema: accept other key names, a JSON string, or a {param: value} map
+function normalizeChanges(raw) {
+  let ch = raw;
+  if (typeof ch === "string") { try { ch = JSON.parse(ch); } catch { ch = []; } }
+  if (ch && !Array.isArray(ch) && typeof ch === "object") ch = Object.entries(ch).map(([param, value]) => (value && typeof value === "object" ? { param, ...value } : { param, value }));
+  return (Array.isArray(ch) ? ch : []).map(c => {
+    if (!c || typeof c !== "object") return { param: "" };
+    const param = c.param ?? c.id ?? c.parameter ?? c.name ?? c.key ?? c.param_id ?? c.parameter_id ?? "";
+    const value = c.value ?? c.val ?? c.to ?? c.new_value ?? c.setting;
+    const op = c.op ?? c.operator ?? c.op_number, part = c.part ?? c.part_number;
+    return { param: String(param).trim(), value, ...(op != null && op !== "" ? { op: Number(op) } : {}), ...(part != null && part !== "" ? { part: Number(part) } : {}) };
+  });
+}
+const CHANGE_FORMAT = 'Each change must be an object like {"param": "vLevel", "op": 1, "value": 80}, using parameter ids exactly as written in the patch summary.';
+
 // ---- OpenAI-format conversion (Groq). The conversation is stored in Anthropic's format.
 function toOpenAI(system, msgs) {
   const out = [{ role: "system", content: system }];
@@ -140,7 +155,7 @@ export function systemPromptLite() {
   const ids = list => list.map(p => `${p.id}:${p.list ? p.list.join("|") : p.center !== undefined ? `${p.min - p.center}..${p.max - p.center}` : `${p.min}..${p.max}`}`).join(" ");
   return `You are the sound-design assistant in a Yamaha FS1R editor (8-operator FM + formant synth). Change the patch with the set_parameters tool; changes go straight to the synth. Each user message starts with the live patch. Make a few purposeful changes, say what changed and what to listen for, keep replies short. You can't hear: ask the user to describe the result.
 FM essentials: carriers (ops with nothing below them in the algorithm) set loudness; modulators set brightness via their vLevel (modulation index, ~doubles every 8 steps). Ratios: 1:1 all harmonics (brass, strings), 1:2 odd harmonics (clarinet), 2:1/3:1 emphasise upper harmonics, non-integer ratios (1.41, 3.5) = bells/metal. Feedback brightens toward saw. Modulator envelope = brightness over time; carrier envelope = loudness. Put velocity (vVel) on modulators for expression. FS1R EG values are TIMES (bigger = slower); levels 0-99. vForm Formant + vMode Fixed + fixedHz = a fixed resonance (vowels: ah 730/1090/2440 Hz, ee 270/2290/3010, oo 300/870/2240). Unvoiced (u*) params are noise bands for breath. Silence unused ops (vLevel=0, uLevel=0). The voice filter needs the part's partFilterSw On.
-Use the exact parameter ids listed below (e.g. vDetune, vLevel). To switch an effect off use revType/varType "No Effect", insType "Thru". Pseudo-params: ratio (op freq ratio, e.g. 1.41), fixedHz (op fixed Hz), noiseHz (noise centre Hz). Give op 1-8 for per-operator params, part 1-4 for part* params. Use display values (signed for +/- params, labels for lists).
+Use the exact parameter ids listed below (e.g. vDetune, vLevel). To switch an effect off use revType/varType "No Effect", insType "Thru". Pseudo-params: ratio (op freq ratio, e.g. 1.41), fixedHz (op fixed Hz), noiseHz (noise centre Hz). Give op 1-8 for per-operator params, part 1-4 for part* params. Use display values (signed for +/- params, labels for lists). Example call: set_parameters({"changes":[{"param":"vLevel","op":2,"value":72},{"param":"ratio","op":2,"value":2},{"param":"revType","value":"Hall1"}],"summary":"brighter"}). The FS1R has no PWM or analog oscillators; use FM, formants and the filter.
 VOICE: ${ids(COMMON.filter(p => !/^(formant|fm)Ctl|^fseq|^carrierCorr/.test(p.id)))}
 OP voiced: ${ids(VOICED)}
 OP noise: ${ids(UNVOICED)}
@@ -333,6 +348,7 @@ export class Assistant {
       { type: "text", snapshot: true, text: "=== CURRENT PATCH (live, as of this message) ===\n" + patchSummary(this.getVoice()) + "\n\n" + perfSummary(this.getPerf()) },
       { type: "text", text },
     ] });
+    let failedCalls = 0;
     for (let turn = 0; turn < 8; turn++) {
       if (this._stopped) throw new Error("Stopped.");
       onEvent({ type: "status", text: turn ? "working on the next step" : "asking " + this.who });
@@ -346,9 +362,13 @@ export class Assistant {
         let out;
         try {
           if (u.name === "set_parameters") {
-            const log = this.applyChanges(u.input.changes || []);
-            onEvent({ type: "changes", log, summary: u.input.summary });
-            out = "Applied: " + log.map(l => l.text).join("; ");
+            const log = this.applyChanges(normalizeChanges(u.input.changes ?? u.input.parameters ?? u.input));
+            const ok = log.filter(l => !l.error), bad = log.filter(l => l.error);
+            // show repeated identical errors once
+            const shown = ok.concat([...new Map(bad.map(l => [l.text, l])).values()]).map(l => bad.filter(b => b.text === l.text).length > 1 ? { ...l, text: `${l.text} (×${bad.filter(b => b.text === l.text).length})` } : l);
+            onEvent({ type: "changes", log: shown, summary: u.input.summary });
+            out = (ok.length ? "Applied: " + ok.map(l => l.text).join("; ") : "Nothing was applied.") + (bad.length ? "\nFAILED: " + bad.map(l => l.text.replace(/^⚠ /, "")).join("; ") + "\n" + CHANGE_FORMAT : "");
+            failedCalls = ok.length ? 0 : failedCalls + 1;
           } else if (u.name === "init_voice") { this.onInit(); onEvent({ type: "changes", log: [{ text: "Voice reset to INIT" }] }); out = "Voice reset to INIT. New patch:\n" + patchSummary(this.getVoice()); }
           else if (u.name === "rename_voice") { this.onRename(u.input.name); out = "Renamed."; }
           else out = "Unknown tool";
@@ -358,6 +378,8 @@ export class Assistant {
         }
       }
       this.messages.push({ role: "user", content: results });
+      // a model that keeps sending changes that can't be applied is stuck; stop instead of looping
+      if (failedCalls >= 2) { onEvent({ type: "text", text: `${this.who} kept sending changes the editor couldn't apply, so I stopped it. Try rephrasing, or a stronger model.` }); return; }
     }
   }
 }

@@ -118,6 +118,7 @@ function afterLoad(send = S.autoSend) {
 const PSEUDO = ["ratio", "fixedHz", "noiseHz", "name"];
 function resolveParam(name, hasOp, hasPart) {
   name = String(name || "").trim();
+  if (!name) throw new Error("a change with no parameter name");
   if (PSEUDO.includes(name) || byId[name] || src(name)) return name;
   const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, "");
   const n = norm(name);
