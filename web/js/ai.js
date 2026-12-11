@@ -220,6 +220,8 @@ export class Assistant {
       try { return await this.call(); }
       catch (e) {
         if (e.status === 400 && /thinking|signature/i.test(e.message)) { this.stripThinking(); return await this.call(); }
+        // a local model occasionally writes a broken tool call and Ollama answers 500; one retry usually fixes it
+        if (this.local && e.status >= 500 && attempt < 1 && !this._stopped) { onEvent?.({ type: "status", text: "Ollama hit an error, retrying once" }); continue; }
         if (e.status === 429 && attempt < 4 && !this._stopped) {
           const wait = Math.min(65, Math.ceil(e.retryAfter || 20));
           onEvent?.({ type: "status", text: `${this.provider === "groq" ? "Groq's free" : "the"} rate limit was hit — waiting ${wait}s, then retrying` });
@@ -297,7 +299,11 @@ export class Assistant {
   async _read(res) {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const e = new Error(j.error?.message || `API error ${res.status}`); e.status = res.status;
+      // Ollama sends {error: "text"}, the cloud APIs {error: {message}}
+      const msg = typeof j.error === "string" ? j.error : j.error?.message;
+      const e = new Error(msg ? (this.local ? "Ollama: " : "") + msg : `API error ${res.status}`); e.status = res.status;
+      if (this.local && res.status === 404 && /not found/i.test(msg || "")) e.message += `. Check the model name in ⚙ (installed models are listed by "check"), or run: ollama pull ${this.ollamaModel}`;
+      if (this.local && /does not support tools/i.test(msg || "")) e.message += ". Pick a model with tool support, e.g. qwen3:30b or gpt-oss:20b.";
       if (res.status === 429) {
         // Groq's message says e.g. "Please try again in 7.66s" / "in 1m2.5s"; the header may be hidden from the page
         const m = /try again in (?:(\d+)m)?([\d.]+)s/i.exec(e.message);
