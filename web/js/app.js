@@ -901,14 +901,19 @@ async function runFetch() {
   if (!jobs.length) return;
   const isPreset = j => j.t === "pvoice" || j.t === "pperf", presets = jobs.some(isPreset);
   S.fetching = true; S.fetchStop = false; $("#libfetch").textContent = "stop fetch"; $("#libfetch").classList.add("busy");
-  const recent = [], missed = []; let misses = 0, lastErr = "", backup = null, added = 0, skipped = 0, at = 0, failed = null, lastData = null, sameRun = 0;
+  const recent = [], missed = []; let sysNote = "", misses = 0, lastErr = "", backup = null, added = 0, skipped = 0, at = 0, failed = null, lastData = null, sameRun = 0;
   const t0 = Date.now();
   try {
     if (presets) {
       status("Saving the FS1R's current performance so it can be put back afterwards…");
-      backup = (await midi.requestPerformance()).slice(9, 9 + PERF_BYTES);
+      try { backup = (await midi.requestPerformance()).slice(9, 9 + PERF_BYTES); }
+      catch (e) { throw new Error("The FS1R didn't send its current performance, which is needed before copying presets: " + e.message); }
       if (jobs.some(j => j.t === "pperf")) {
-        if (!S.sysFetched) { const m = await midi.requestSystem(); S.sys = new SystemSettings(m.slice(9, 9 + SYS_BYTES)); S.sysFetched = true; saveSys(); }
+        if (!S.sysFetched) {
+          status("Reading the FS1R's Performance Channel…");
+          try { const m = await midi.requestSystem(); S.sys = new SystemSettings(m.slice(9, 9 + SYS_BYTES)); S.sysFetched = true; saveSys(); }
+          catch { sysNote = ` (the FS1R didn't send its system settings, so preset performances used Performance Ch ${S.sys.show("sysPerfCh")} from util → system)`; }
+        }
         const ch = S.sys.get("sysPerfCh");
         if (ch === 17) throw new Error("The FS1R's Performance Ch is Off, so it can't be told to switch to the preset performances. Set it in util → system, or untick the preset performances.");
         S.fetchCh = ch >= 16 ? 0 : ch;
@@ -944,7 +949,7 @@ async function runFetch() {
   if (backup) midi.sendPerformance(new Performance(backup));
   S.fetching = false; $("#libfetch").textContent = "fetch from fs1r"; $("#libfetch").classList.remove("busy");
   saveLib(); renderLibrary();
-  const summary = `Fetched ${added} patch${added === 1 ? "" : "es"}` + (skipped ? `, skipped ${skipped} empty Init slot${skipped === 1 ? "" : "s"}` : "") + (backup ? ". The FS1R's performance edit buffer was put back" : "");
+  const summary = `Fetched ${added} patch${added === 1 ? "" : "es"}${sysNote}` + (skipped ? `, skipped ${skipped} empty Init slot${skipped === 1 ? "" : "s"}` : "") + (backup ? ". The FS1R's performance edit buffer was put back" : "");
   const missNote = missed.length && !failed ? `. ${missed.length} didn't arrive (${missed.slice(0, 4).join(", ")}${missed.length > 4 ? "…" : ""}: ${lastErr}); fetch again to fill them in` : "";
   if (failed) status(`${summary}. Stopped at ${failed}`, "err");
   else if (missNote) status(summary + missNote + ".", "err");
