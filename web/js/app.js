@@ -1004,7 +1004,7 @@ async function sendChat(text) {
   $("#chatin").value = ""; $("#chips").hidden = true;
   chatMsg("user", esc(text));
   const thinking = chatMsg("ai thinking", "");
-  const who = ai.provider === "groq" ? "Groq" : "Claude", via = ai.providerName.toLowerCase();
+  const who = ai.who, via = ai.providerName.toLowerCase();
   const t0 = Date.now(); let step = "asking " + who;
   const tick = () => { thinking.textContent = `${step}… ${Math.round((Date.now() - t0) / 1000)}s`; };
   tick(); const timer = setInterval(tick, 1000);
@@ -1224,18 +1224,32 @@ function bind() {
   $("#chatin").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat($("#chatin").value); } });
   $$("#chips button").forEach(b => b.onclick = () => sendChat(b.textContent));
   // Provider: switch in the chat header, or the settings box; every change is saved immediately
-  const showProv = () => { const g = $("#provider").value === "groq"; $("#cfg-groq").hidden = !g; $("#cfg-anthropic").hidden = g; };
+  const showProv = () => { const v = $("#provider").value; $("#cfg-groq").hidden = v !== "groq"; $("#cfg-ollama").hidden = v !== "ollama"; $("#cfg-anthropic").hidden = v !== "anthropic"; };
+  const checkOllama = async () => {
+    $("#ollamastat").textContent = "checking…";
+    try {
+      const names = await ai.ollamaModels();
+      $("#ollamamodels").replaceChildren(...names.map(n => h("option", { value: n })));
+      $("#ollamastat").textContent = !names.length ? "Ollama is running, but no models are installed yet. In Terminal: ollama pull qwen3:8b"
+        : names.some(n => n === ai.ollamaModel || n === ai.ollamaModel + ":latest") ? `Ready. Installed: ${names.join(", ")}` : `"${ai.ollamaModel}" isn't installed. Installed: ${names.join(", ")}. Pick one, or run: ollama pull ${ai.ollamaModel}`;
+    } catch (e) { $("#ollamastat").textContent = `Couldn't reach Ollama at ${ai.ollamaUrl}. Is the Ollama app running? (${e.message})`; }
+  };
+  $("#ollamacheck").onclick = checkOllama;
+  $("#ollamamodel").addEventListener("change", e => { ai.ollamaModel = e.target.value.trim() || "qwen3:8b"; showSwitch(); checkOllama(); });
+  $("#ollamaurl").addEventListener("change", e => { ai.ollamaUrl = e.target.value.trim() || "http://localhost:11434"; checkOllama(); });
   const showSwitch = () => $$("#provsw button").forEach(b => { const on = b.dataset.prov === ai.provider; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = on ? ai.providerName : "Switch the assistant to " + b.textContent; });
   const setProvider = v => { if (ai.provider === v) return; ai.provider = v; showSwitch(); status(`Assistant now uses ${ai.providerName}.`, "ok"); };
   $$("#provsw button").forEach(b => b.onclick = () => setProvider(b.dataset.prov));
-  $("#provider").onchange = () => { showProv(); setProvider($("#provider").value); };
+  $("#provider").onchange = () => { showProv(); setProvider($("#provider").value); if (ai.local) checkOllama(); };
   $("#apikey").addEventListener("input", e => ai.apiKey = e.target.value.trim());
   $("#model").addEventListener("change", e => { ai.model = e.target.value; showSwitch(); });
   $("#groqkey").addEventListener("input", e => ai.groqKey = e.target.value.trim());
   $("#groqmodel").addEventListener("input", e => { ai.groqModel = e.target.value.trim() || "openai/gpt-oss-120b"; showSwitch(); });
   $("#aisettings").onclick = () => {
     $("#provider").value = ai.provider; $("#apikey").value = ai.apiKey; $("#model").value = ai.model;
-    $("#groqkey").value = ai.groqKey; $("#groqmodel").value = ai.groqModel; showProv(); $("#aidlg").showModal();
+    $("#groqkey").value = ai.groqKey; $("#groqmodel").value = ai.groqModel;
+    $("#ollamamodel").value = ai.ollamaModel; $("#ollamaurl").value = ai.ollamaUrl; $("#ollamastat").textContent = "";
+    showProv(); $("#aidlg").showModal(); if (ai.local) checkOllama();
   };
   $("#aidlg").addEventListener("close", showSwitch);
   showSwitch();

@@ -10,6 +10,7 @@ An editor, librarian and AI sound-design assistant for the Yamaha FS1R (FM + for
 - **Algorithm view:** all 88 algorithms drawn from data, with carriers and modulators colour-coded and mute/solo per operator.
 - **Library:** voices, performances and Fseqs; save, tag and search; import `.syx` (all three kinds) and export voice banks. **Fetch from FS1R** copies internal voices, performances and Fseqs, plus any preset voice banks (A–K) and preset performance banks (A–C). Presets are copied by loading each one on the unit and dumping it, then the current performance is put back. Preset Fseqs are in ROM and can't be dumped. Stored in IndexedDB.
 - **AI assistant:** a chat that reads the current patch and edits it through tools. Choose the provider under ⚙: **Claude** (your Anthropic API key; Haiku by default to keep costs low) or **Groq** (free key from console.groq.com; free use is rate-limited, and the assistant waits and retries when a limit is hit). Its knowledge comes from `web/knowledge/fs1r-sound-design.md`; Groq gets a shorter version to fit its free-tier limits.
+- **Ollama (local, free):** install the Ollama app from ollama.com and run `ollama pull qwen3:8b` (or `gpt-oss:20b` / `qwen3:30b` on Macs with 32 GB+). Then pick **local** in the chat header. Nothing leaves your Mac; replies take longer and are simpler than Claude's.
 
 ## Run it
 

@@ -111,6 +111,21 @@ function toOpenAI(system, msgs) {
   }
   return out;
 }
+// Ollama's native chat format: like OpenAI's, but tool arguments are objects, and tool results carry the tool name
+function toOllama(system, msgs) {
+  const names = {};
+  return toOpenAI(system, msgs).map(m => {
+    if (m.tool_calls) { m.tool_calls.forEach(c => names[c.id] = c.function.name); return { role: "assistant", content: m.content || "", tool_calls: m.tool_calls.map(c => ({ function: { name: c.function.name, arguments: JSON.parse(c.function.arguments) } })) }; }
+    if (m.role === "tool") return { role: "tool", tool_name: names[m.tool_call_id], content: m.content };
+    return m;
+  });
+}
+function fromOllama(j) {
+  const msg = j.message || {};
+  // some local models wrap their reasoning in <think> tags; don't show it
+  const text = String(msg.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  return fromOpenAI({ choices: [{ message: { content: text, tool_calls: (msg.tool_calls || []).map(c => ({ function: { name: c.function?.name, arguments: typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments || {}) } })) } }] });
+}
 function fromOpenAI(j) {
   const msg = j.choices?.[0]?.message || {}, content = [];
   if (msg.content) content.push({ type: "text", text: msg.content });
@@ -176,8 +191,23 @@ export class Assistant {
   set groqKey(k) { this._set("fs1r.groqKey", k); }
   get groqModel() { return this._get("fs1r.groqModel", "openai/gpt-oss-120b"); }
   set groqModel(m) { this._set("fs1r.groqModel", m); }
-  get who() { return this.provider === "groq" ? "Groq" : "Claude"; }
-  get providerName() { return this.provider === "groq" ? "Groq · " + this.groqModel.replace(/^.*\//, "") : "Claude · " + this.model.replace(/^claude-/, ""); }
+  get ollamaUrl() { return this._get("fs1r.ollamaUrl", "http://localhost:11434"); }
+  set ollamaUrl(u) { this._set("fs1r.ollamaUrl", u.replace(/\/+$/, "")); }
+  get ollamaModel() { return this._get("fs1r.ollamaModel", "qwen3:8b"); }
+  set ollamaModel(m) { this._set("fs1r.ollamaModel", m); }
+  get local() { return this.provider === "ollama"; }
+  get who() { return { groq: "Groq", ollama: "Ollama" }[this.provider] || "Claude"; }
+  get providerName() {
+    if (this.provider === "groq") return "Groq · " + this.groqModel.replace(/^.*\//, "");
+    if (this.local) return "Ollama · " + this.ollamaModel;
+    return "Claude · " + this.model.replace(/^claude-/, "");
+  }
+  // Installed Ollama models (for the settings box)
+  async ollamaModels() {
+    const r = await this._http(this.ollamaUrl + "/api/tags", { "content-type": "application/json" }, null, new AbortController().signal, "GET");
+    if (!r.ok) throw new Error("Ollama answered " + r.status);
+    return ((await r.json()).models || []).map(m => m.name);
+  }
   reset() { this.messages = []; }
 
   // Drop Claude's earlier reasoning blocks from the history (used only to recover from a rejected history)
@@ -221,27 +251,30 @@ export class Assistant {
   }
   stop() { this._stopped = true; if (this._abort) this._abort(); }
   async call() {
-    if (!this._sys) this._sys = this.provider === "groq" ? systemPromptLite() : systemPrompt();
-    // Each request gets 2 minutes; Stop aborts it immediately
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort("timeout"), 120000);
+    if (!this._sys) this._sys = this.provider === "anthropic" ? systemPrompt() : systemPromptLite();
+    // Each request gets 2 minutes (10 for a local model, which can be slow); Stop aborts it immediately
+    const ctl = new AbortController(), limit = this.local ? 600000 : 120000;
+    const timer = setTimeout(() => ctl.abort("timeout"), limit);
     this._abort = () => ctl.abort("stopped");
     let res;
     try { res = await this._fetch(ctl.signal); }
     catch (e) {
-      if (ctl.signal.aborted) throw new Error(ctl.signal.reason === "timeout" ? "No answer from " + this.who + " after 2 minutes. Check your internet connection and try again." : "Stopped.");
-      throw new Error("Couldn't reach " + this.who + " (" + (e.message || "network error") + "). Check your internet connection.");
+      if (ctl.signal.aborted) throw new Error(ctl.signal.reason === "timeout" ? "No answer from " + this.who + ` after ${limit / 60000} minutes. ` + (this.local ? "Try a smaller model, or check that Ollama is running." : "Check your internet connection and try again.") : "Stopped.");
+      throw new Error("Couldn't reach " + this.who + " (" + (e.message || "network error") + "). " + (this.local ? `Check that the Ollama app is running and its address is ${this.ollamaUrl}.` : "Check your internet connection."));
     } finally { clearTimeout(timer); this._abort = null; }
     return this._read(res);
   }
-  async _http(url, headers, body, signal) {
+  async _http(url, headers, body, signal, method = "POST") {
     if (window.fs1r?.http) {
-      const r = await Promise.race([window.fs1r.http({ url, headers, body }), new Promise((_, rej) => signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")), { once: true }))]);
+      const r = await Promise.race([window.fs1r.http({ url, headers, body, method }), new Promise((_, rej) => signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")), { once: true }))]);
       return { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: k => r.headers[k.toLowerCase()] ?? null }, json: async () => JSON.parse(r.text || "{}") };
     }
-    return fetch(url, { method: "POST", headers, body, signal });
+    return fetch(url, { method, headers, body, signal });
   }
   _fetch(signal) {
+    if (this.local) return this._http(this.ollamaUrl + "/api/chat", { "content-type": "application/json" },
+      JSON.stringify({ model: this.ollamaModel, stream: false, think: false, options: { num_ctx: 16384, temperature: 0.4 }, messages: toOllama(this._sys, this.wireMessages(true)),
+        tools: AI_TOOLS.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })) }), signal);
     if (this.provider === "groq") return this._http("https://api.groq.com/openai/v1/chat/completions",
       { "content-type": "application/json", authorization: "Bearer " + this.groqKey },
       JSON.stringify({ model: this.groqModel, max_tokens: 2048, messages: toOpenAI(this._sys, this.wireMessages(true)), tools: AI_TOOLS.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })), tool_choice: "auto" }), signal);
@@ -273,6 +306,7 @@ export class Assistant {
       throw e;
     }
     if (this.provider === "groq") return fromOpenAI(j);
+    if (this.local) return fromOllama(j);
     return j;
   }
 
@@ -285,7 +319,7 @@ export class Assistant {
     catch (e) { this.messages.length = mark; throw e; }
   }
   async _send(text, onEvent) {
-    if (this.provider === "groq" ? !this.groqKey : !this.apiKey) throw new Error(`Add your ${this.provider === "groq" ? "Groq" : "Anthropic"} API key in the assistant settings (⚙) first.`);
+    if (!this.local && (this.provider === "groq" ? !this.groqKey : !this.apiKey)) throw new Error(`Add your ${this.provider === "groq" ? "Groq" : "Anthropic"} API key in the assistant settings (⚙) first.`);
     // The live patch travels with each user message, so the system prompt never changes
     // Only the newest snapshot of the patch is kept in full: older ones are shortened, so long chats stay cheap
     for (const m of this.messages) if (m.role === "user" && Array.isArray(m.content) && m.content[0]?.snapshot) m.content[0] = { type: "text", text: "[earlier patch snapshot omitted — see the latest one]", snapshot: true };

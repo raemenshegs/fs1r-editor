@@ -351,7 +351,7 @@ dialog h3{font-size:20px}
 
   <section id="chat">
     <div class="chathead"><b>sound assistant</b>
-      <div id="provsw" class="seg" role="group" aria-label="AI provider"><button type="button" data-prov="anthropic">claude</button><button type="button" data-prov="groq">groq</button></div><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
+      <div id="provsw" class="seg" role="group" aria-label="AI provider"><button type="button" data-prov="anthropic">claude</button><button type="button" data-prov="groq">groq</button><button type="button" data-prov="ollama">local</button></div><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
     <div id="chatlog"></div>
     <div id="chips">
       <button>Explain how this patch works</button>
@@ -377,7 +377,7 @@ dialog h3{font-size:20px}
   <form method="dialog">
     <h3>assistant settings</h3>
     <label for="provider">AI provider</label>
-    <select id="provider"><option value="anthropic">Claude (Anthropic) — best results, paid per use</option><option value="groq">Groq — free tier with limits, simpler results</option></select>
+    <select id="provider"><option value="anthropic">Claude (Anthropic) — best results, paid per use</option><option value="groq">Groq — free tier with limits, simpler results</option><option value="ollama">Ollama — free, runs on this Mac, slower</option></select>
     <div id="cfg-anthropic">
       <p class="dim">Uses your own Anthropic API key, stored only on this computer and sent only to api.anthropic.com.</p>
       <label for="apikey">Anthropic API key</label><input id="apikey" type="password" placeholder="sk-ant-…" autocomplete="off">
@@ -394,6 +394,14 @@ dialog h3{font-size:20px}
       <label for="groqmodel">Model (any Groq model id that supports tool use)</label>
       <input id="groqmodel" type="text" list="groqmodels" autocomplete="off">
       <datalist id="groqmodels"><option value="openai/gpt-oss-120b"></option><option value="openai/gpt-oss-20b"></option><option value="llama-3.3-70b-versatile"></option></datalist>
+    </div>
+    <div id="cfg-ollama" hidden>
+      <p class="dim">Runs a model on this Mac: free, private, no limits. Install the Ollama app from ollama.com, then in Terminal run <code>ollama pull qwen3:8b</code> (about 5 GB). With 32 GB of memory or more, <code>gpt-oss:20b</code> or <code>qwen3:30b</code> give better patches. Expect a reply to take from about 10 seconds to a few minutes, and simpler suggestions than Claude.</p>
+      <label for="ollamamodel">Model (must support tool use)</label>
+      <div style="display:flex;gap:8px"><input id="ollamamodel" type="text" list="ollamamodels" autocomplete="off" style="flex:1"><button type="button" id="ollamacheck">check</button></div>
+      <datalist id="ollamamodels"><option value="qwen3:8b"></option><option value="qwen3:30b"></option><option value="gpt-oss:20b"></option><option value="llama3.1:8b"></option></datalist>
+      <p id="ollamastat" class="dim" style="margin:6px 0 0"></p>
+      <label for="ollamaurl">Ollama address</label><input id="ollamaurl" type="text" autocomplete="off" placeholder="http://localhost:11434">
     </div>
     <p class="dim" style="margin-top:12px">Changes are saved as you make them.</p>
     <p style="display:flex;justify-content:flex-end;margin-top:8px"><button id="aisave" value="ok" class="primary">done</button></p>

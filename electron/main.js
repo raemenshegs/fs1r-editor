@@ -16,12 +16,15 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
 }
 
-// AI requests from the page go through here. Only these hosts, only POST, with a 2-minute timeout.
+// AI requests from the page go through here. Only these hosts: the two cloud APIs over https (2-minute
+// timeout), or Ollama on this Mac (10 minutes, local models can be slow).
 const AI_HOSTS = new Set(["api.anthropic.com", "api.groq.com"]);
-ipcMain.handle("fs1r:http", async (_e, { url, headers, body }) => {
-  const u = new URL(url);
-  if (u.protocol !== "https:" || !AI_HOSTS.has(u.hostname)) throw new Error("Blocked host: " + u.hostname);
-  const res = await net.fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(120000) });
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+ipcMain.handle("fs1r:http", async (_e, { url, headers, body, method = "POST" }) => {
+  const u = new URL(url), local = u.protocol === "http:" && LOCAL_HOSTS.has(u.hostname);
+  if (!local && (u.protocol !== "https:" || !AI_HOSTS.has(u.hostname))) throw new Error("Blocked host: " + u.hostname);
+  if (method !== "POST" && !(local && method === "GET")) throw new Error("Blocked method");
+  const res = await net.fetch(url, { method, headers, body: method === "GET" ? undefined : body, signal: AbortSignal.timeout(local ? 600000 : 120000) });
   return { status: res.status, headers: Object.fromEntries(res.headers), text: await res.text() };
 });
 
