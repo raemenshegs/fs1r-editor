@@ -716,6 +716,26 @@ function onFs1rParam(hh, mm, ll, value) {
   clearTimeout(S.fromUnitTimer);
   S.fromUnitTimer = setTimeout(() => { renderEditor(); renderHeader(); renderPanelSafe(); status(`Updated from the FS1R: ${what}.`); }, 60);
 }
+// ---- follow FS1R: the FS1R doesn't send front-panel edits, so ask for its current performance and the
+// selected part's voice every few seconds and pick up any differences. Skips while you're editing here.
+const FOLLOW_MS = 3000;
+async function followTick() {
+  if (!S.follow || !midi.ready || S.fetching || S.followBusy || document.hidden) return;
+  if (Date.now() - (midi.lastLocal || 0) < 2500 || midi.queue.size) return;
+  S.followBusy = true;
+  try {
+    const pm = await midi.requestPerformance(), pd = pm.slice(9, 9 + PERF_BYTES);
+    let changed = [];
+    if (Date.now() - (midi.lastLocal || 0) >= 2500 && pd.join() !== Array.from(S.perf.d).join()) { S.perf = new Performance(pd); savePerf(); changed.push("performance"); }
+    const part = midi.part, vm = await midi.request(0x40 + part, 0, 0, 8000), vd = vm.slice(9, 9 + VOICE_BYTES);
+    if (part === midi.part && Date.now() - (midi.lastLocal || 0) >= 2500 && vd.join() !== Array.from(S.voice.d).join()) { S.voice = new Voice(vd); changed.push(`part ${part + 1} voice`); }
+    S.followMiss = 0;
+    if (changed.length) { renderEditor(); renderHeader(); renderPanelSafe(); refreshVoiceNames(); status(`Picked up changes made on the FS1R (${changed.join(", ")}).`); }
+  } catch (e) {
+    if (++S.followMiss >= 3) { S.follow = false; $("#follow").checked = false; store.set("fs1r.follow", false); status(`Stopped following the FS1R: ${e.message}`, "err"); }
+  } finally { S.followBusy = false; }
+}
+setInterval(followTick, FOLLOW_MS);
 function refreshVoiceNames() {
   $$("[data-vname]").forEach(el => el.replaceWith(partVoiceName(+el.dataset.vname)));
 }
@@ -1296,6 +1316,9 @@ function bind() {
   $("#part").onchange = e => selectPart(Math.max(0, Math.min(3, e.target.value - 1)));
   $("#chan").value = store.get("fs1r.chan", 1); midi.channel = $("#chan").value - 1;
   $("#chan").onchange = e => { midi.channel = e.target.value - 1; store.set("fs1r.chan", +e.target.value); };
+  S.follow = store.get("fs1r.follow", true); S.followMiss = 0;
+  $("#follow").checked = S.follow;
+  $("#follow").onchange = e => { S.follow = e.target.checked; S.followMiss = 0; store.set("fs1r.follow", S.follow); status(S.follow ? "Following the FS1R: changes made on the unit show up here within a few seconds." : "Stopped following the FS1R."); };
   $("#autosend").checked = S.autoSend;
   $("#autosend").onchange = e => { S.autoSend = e.target.checked; store.set("fs1r.autoSend", S.autoSend); };
 
