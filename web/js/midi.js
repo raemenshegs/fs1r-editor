@@ -124,6 +124,7 @@ export class FS1RMidi {
 
 
   _recv(data) {
+    this.onAny?.(data);
     if (data[0] !== 0xF0) return;
     const m = Array.from(data);
     // a parameter change the FS1R sends when you edit on its front panel (needs Device No. not Off)

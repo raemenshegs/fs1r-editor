@@ -41,7 +41,7 @@ const MODES = {
   voice: { label: "voice", pages: [["overview", "overview"], ["operator", "operator"], ["common", "pitch · lfo · filter"], ["knobs", "knobs · fseq"]] },
   perform: { label: "perform", pages: [["parts", "parts"], ["controllers", "controllers"], ["fseq", "common · fseq"]] },
   effect: { label: "effect", pages: [["reverb", "reverb"], ["variation", "variation"], ["insertion", "insertion"], ["eq", "eq"]] },
-  util: { label: "util", pages: [["system", "system"]] },
+  util: { label: "util", pages: [["system", "system"], ["monitor", "midi monitor"]] },
 };
 const modeOf = tab => Object.keys(MODES).find(m => MODES[m].pages.some(p => p[0] === tab)) || "voice";
 const midi = new FS1RMidi();
@@ -788,6 +788,48 @@ function renderEq() {
     k !== "Mid" ? control(`eq${k}Shape`, 0, { label: "shape" }) : null);
   return h("div", {}, h("p", { class: "dim" }, "3-band EQ on the performance's main output."), h("div", { class: "cols" }, band("low", "Low"), band("mid", "Mid"), band("high", "High")));
 }
+// ---- MIDI monitor: everything that arrives on the MIDI input, decoded where possible
+const MON = [];
+const hex = a => Array.from(a, b => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+function describeMidi(d) {
+  const st = d[0] & 0xF0, ch = (d[0] & 15) + 1;
+  if (d[0] === 0xF0) {
+    if (d[1] !== 0x43 || d[3] !== 0x5E) return "SysEx (not FS1R)";
+    const k = d[2] & 0xF0, hh = d[4], mm = d[5], ll = d[6];
+    if (k === 0x10) {
+      let what = "";
+      if (hh === 0x10) what = perfParamAt(mm * 128 + ll)?.label || `performance offset ${mm * 128 + ll}`;
+      else if (hh >= 0x30 && hh <= 0x33) what = `part ${hh - 0x2F} ` + (perfParamAt(ll, hh - 0x30)?.label || `offset ${ll}`);
+      else if (hh >= 0x40 && hh <= 0x43) what = `part ${hh - 0x3F} voice common ${ll}`;
+      else if (hh >= 0x60 && hh <= 0x63) what = `part ${hh - 0x5F} voice op ${mm + 1} offset ${ll}`;
+      else if (hh === 0x00) what = Object.values(SYS_INDEX).find(q => q.off === ll)?.label || `system ${ll}`;
+      else what = `address ${hex([hh, mm, ll])}`;
+      return `parameter change (device ${(d[2] & 15) + 1}): ${what}`;
+    }
+    if (k === 0x00) return `bulk dump, address ${hex([d[6], d[7], d[8]])}, ${d.length} bytes`;
+    if (k === 0x20) return "dump request";
+    return "FS1R SysEx";
+  }
+  if (st === 0xB0) return `control change ch ${ch}: CC ${d[1]} = ${d[2]}`;
+  if (st === 0xC0) return `program change ch ${ch}: ${d[1] + 1}`;
+  if (st === 0x90) return d[2] ? `note on ch ${ch}` : `note off ch ${ch}`;
+  if (st === 0x80) return `note off ch ${ch}`;
+  if (st === 0xE0) return `pitch bend ch ${ch}`;
+  return "";
+}
+midi.onAny = data => {
+  if (data[0] === 0xF8 || data[0] === 0xFE) return; // clock / active sensing
+  MON.unshift({ t: new Date().toLocaleTimeString(), raw: data.length > 24 ? hex(data.slice(0, 16)) + ` … (${data.length} bytes)` : hex(data), what: describeMidi(data) });
+  MON.length = Math.min(MON.length, 200);
+  if (S.tab === "monitor") { clearTimeout(S.monTimer); S.monTimer = setTimeout(renderEditor, 80); }
+};
+function renderMonitor() {
+  const inName = midi.input ? midi.input.name : "none selected";
+  return h("div", {}, card("midi monitor", COLORS.osc,
+    h("p", { class: "dim" }, `Shows everything arriving on the MIDI input (${inName}). Turn a knob or change a setting on the FS1R: each edit should appear here as a "parameter change". If nothing appears, the FS1R isn't sending: check its MIDI OUT cable and that Device No. isn't Off (UTILITY → MIDI).`),
+    h("div", { class: "row" }, h("button", { onclick: () => { MON.length = 0; renderEditor(); } }, "clear")),
+    h("div", { class: "monlist" }, MON.length ? MON.map(m => h("div", { class: "monrow" }, h("span", { class: "dim" }, m.t), h("span", {}, m.what || "—"), h("code", {}, m.raw))) : h("p", { class: "dim" }, "Nothing received yet."))));
+}
 function renderSystem() {
   const grp = (g, color) => row(...SYSTEM.filter(p => p.group === g).map(p => control(p.id, 0, { color, size: "sm", select: true })));
   return h("div", {},
@@ -809,7 +851,7 @@ function renderEditor() {
   $$("#modes button").forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   $("#pages").replaceChildren(...MODES[mode].pages.map(([id, label]) => h("button", { class: id === S.tab ? "on" : "", onclick: () => { S.tab = id; renderEditor(); } }, label)));
   const body = { overview: renderOverview, operator: renderOperator, common: renderCommon, knobs: renderKnobs, parts: renderParts, controllers: renderControllers, fseq: renderFseq,
-    reverb: () => renderFx(0), variation: () => renderFx(1), insertion: () => renderFx(2), eq: renderEq, system: renderSystem }[S.tab]();
+    reverb: () => renderFx(0), variation: () => renderFx(1), insertion: () => renderFx(2), eq: renderEq, system: renderSystem, monitor: renderMonitor }[S.tab]();
   const scroll = ed.scrollTop; ed.replaceChildren(body); ed.scrollTop = scroll;
   const what = mode === "voice" ? "voice" : mode === "util" ? "system" : "performance";
   $("#fetch").textContent = "fetch " + (what === "performance" ? "perf" : what); $("#send").textContent = "send " + (what === "performance" ? "perf" : what);
