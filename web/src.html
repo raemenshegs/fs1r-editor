@@ -169,7 +169,7 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 .krow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-start;margin:6px 0}
 .krow.eight{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px}
 .knob{--s:58px;display:flex;flex-direction:column;align-items:center;gap:1px;width:max(72px,calc(var(--s) + 26px));cursor:default;touch-action:none;user-select:none;border-radius:10px;padding:2px 0}
-.knob.lg{--s:78px} .knob.sm{--s:46px} .knob.xs{--s:38px}
+.knob.lg{--s:78px} .knob.sm{--s:46px} .knob.xs{--s:38px} table.ops .knob.xs{--s:30px}
 .knob svg{width:var(--s);height:var(--s);display:block;cursor:ns-resize}
 .knob output{cursor:text}
 .knob .kcap{fill:var(--knob)} .knob .ktrack{fill:none;stroke:var(--line);stroke-width:4;stroke-linecap:round}
@@ -215,7 +215,14 @@ svg.eg{width:100%;display:block;touch-action:none}
 /* algorithm */
 .algo-nav{display:flex;align-items:center;justify-content:center;gap:12px}
 .algo-nav .icon{border-color:#1d2a23;color:var(--lcd-ink)}
-svg.algo{width:100%;max-height:280px;min-height:110px;display:block}
+svg.algo{width:100%;max-height:clamp(90px,20vh,210px);min-height:80px;display:block}
+.algo-ctl{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-top:8px}
+.algo-ctl .sel{min-width:0}
+.card h2 .h2ctl{margin-left:auto;font-size:13px;font-weight:400}
+.card h2:has(.h2ctl){display:flex;align-items:center;gap:8px}
+.h2ctl .ctl,.h2ctl .sel{display:flex;flex-direction:row;align-items:center;gap:8px;margin:0}
+.h2ctl select{padding-top:2px;padding-bottom:2px}
+.overview .card{padding-top:12px;padding-bottom:12px}
 .edge{stroke:var(--lcd-dim);stroke-width:1.6}
 .fb{fill:none;stroke:var(--c-lvl);stroke-width:1.8}
 .opbox rect{fill:var(--lcd);stroke-width:2;cursor:pointer}
@@ -229,7 +236,10 @@ svg.algo{width:100%;max-height:280px;min-height:110px;display:block}
 .tablewrap{overflow-x:auto}
 table.ops{width:100%;border-collapse:collapse}
 table.ops th{text-align:left;color:var(--dim);font-weight:400;font-size:12.5px;padding:4px 6px}
-table.ops td{padding:3px 6px;border-top:1px solid #26282c;vertical-align:middle}
+table.ops td{padding:0 6px;border-top:1px solid #26282c;vertical-align:middle;height:34px}
+table.ops .opkey.sm{width:28px;height:28px;font-size:14px}
+table.ops select{padding-top:2px;padding-bottom:2px}
+.overview .card h2,.overview .card .chead{margin-bottom:6px}
 table.ops tr.muted td{opacity:.45} table.ops tr.sel td{background:#1a2a24}
 table.ops td.role{font-size:13px;white-space:nowrap;color:var(--dim)}
 table.ops td.lcdnum{white-space:nowrap}

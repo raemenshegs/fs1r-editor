@@ -535,7 +535,7 @@ function renderOverview() {
     h("button", { class: "icon", "aria-label": "Next algorithm", onclick: () => stepAlgo(1) }, "›"));
   const left = card("algorithm", COLORS.osc,
     h("div", { class: "screen", "data-hint": "How the 8 operators connect. Ops on the bottom line are carriers you hear; ops above are modulators that change their tone. The orange loop is feedback. Click an op to edit it.", "data-hint-title": "algorithm" }, algoNav, algoSvg()),
-    row(control("feedback", 0, { color: COLORS.lvl }), control("noteShift"), control("category", 0, { select: true })));
+    h("div", { class: "algo-ctl" }, control("feedback", 0, { color: COLORS.lvl, size: "sm" }), control("noteShift", 0, { size: "sm" })));
 
   const rows = [];
   for (let op = 0; op < 8; op++) {
@@ -546,8 +546,8 @@ function renderOverview() {
       h("td", { class: "role" }, role, a.fb && a.fb[0] === op + 1 ? h("span", { class: "fbtag", title: "Feedback source" }, "fb") : null),
       h("td", { class: "lcdnum", "data-freq": op }, v.opFreqText(op)),
       h("td", {}, control("vForm", op, { label: "", select: true })),
-      h("td", {}, control("vLevel", op, { label: "", size: "sm", color: COLORS.lvl })),
-      h("td", {}, control("uLevel", op, { label: "", size: "sm", color: COLORS.noise })),
+      h("td", {}, control("vLevel", op, { label: "", size: "xs", color: COLORS.lvl })),
+      h("td", {}, control("uLevel", op, { label: "", size: "xs", color: COLORS.noise })),
       h("td", { class: "ms" },
         h("button", { class: "tog" + (S.muted.has(op) ? " on" : ""), "aria-pressed": S.muted.has(op), "aria-label": `Mute op ${op + 1}`, onclick: () => { S.muted.has(op) ? S.muted.delete(op) : S.muted.add(op); applyMutes(); renderEditor(); } }, "m"),
         h("button", { class: "tog" + (S.solo === op ? " on" : ""), "aria-pressed": S.solo === op, "aria-label": `Solo op ${op + 1}`, onclick: () => { S.solo = S.solo === op ? null : op; applyMutes(); renderEditor(); } }, "s"))));
@@ -555,7 +555,10 @@ function renderOverview() {
   const table = h("table", { class: "ops" },
     h("thead", {}, h("tr", {}, h("th", {}, "op"), h("th", { title: "Carriers go to the output; modulators feed the listed ops" }, "to"), h("th", {}, "freq"), h("th", {}, "form"), h("th", {}, "level"), h("th", {}, "noise"), h("th", {}, ""))),
     h("tbody", {}, rows));
-  return h("div", { class: "overview" }, left, card("operators", COLORS.lvl, h("div", { class: "tablewrap" }, table)));
+  const opsCard = card("operators", COLORS.lvl, h("div", { class: "tablewrap" }, table));
+  // voice category sits in the operators card's title line, to keep the overview within one screen
+  opsCard.querySelector("h2").append(h("span", { class: "h2ctl" }, control("category", 0, { select: true })));
+  return h("div", { class: "overview" }, left, opsCard);
 }
 function stepAlgo(d) { change("algorithm", 0, (S.voice.get("algorithm") + d + 88) % 88); }
 
