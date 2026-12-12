@@ -668,23 +668,36 @@ function toggle(id, op, label) {
 }
 function partHeads() {
   return [...Array(4)].map((_, p) => h("button", { class: "parthead" + (midi.part === p ? " on" : ""), "aria-pressed": midi.part === p, title: "Edit this part's voice", onclick: () => selectPart(p) },
-    h("span", { class: "lcdnum" }, "part " + (p + 1)), h("span", { class: "dim" }, `${S.perf.show("partBank", p)} ${S.perf.get("partBank", p) ? S.perf.show("partProgram", p) : ""}`)));
+    h("span", { class: "lcdnum" }, "part " + (p + 1)), h("span", { class: "dim" }, `${S.perf.show("partBank", p)} ${S.perf.get("partBank", p) ? S.perf.show("partProgram", p) : ""}`), partVoiceName(p)));
 }
 function selectPart(p) {
   midi.part = p; $("#part").value = p + 1; store.set("fs1r.part", p + 1);
-  status(`Editing part ${p + 1}. Fetch to load its voice into the voice editor.`); renderEditor();
+  renderEditor(); renderPanelSafe(); loadPartVoice(p);
 }
+// Bring part p's voice into the voice editor: from the FS1R's edit buffer if connected (includes unsaved edits),
+// otherwise from the library copy of the voice the part points at.
+async function loadPartVoice(p) {
+  if (midi.ready) {
+    status(`Loading part ${p + 1}'s voice from the FS1R…`);
+    try { const m = await midi.requestPartVoice(); if (midi.part !== p) return; pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}". Changes go to part ${p + 1}.`, "ok"); return; }
+    catch (e) { status(`Couldn't load part ${p + 1}'s voice (${e.message}). The editor still holds the previous voice; edits now go to part ${p + 1}.`, "err"); return; }
+  }
+  const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
+  if (r.i != null) { pushUndo(); S.voice = new Voice(unb64(S.library[r.i].data)); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}" (library copy; connect MIDI to edit the FS1R's own).`, "ok"); }
+  else status(`Part ${p + 1} selected. Connect MIDI to load its voice.`);
+}
+function renderPanelSafe() { try { updatePanel(); } catch {} }
 // A matrix: one row per parameter, one column per part (like the FS1R's part-assign view)
 function partMatrix(title, color, ids) {
-  const rows = ids.map(id => h("div", { class: "prow" },
+  const rows = ids.map(id => id === "voiceName" ? h("div", { class: "prow" }, h("span", { class: "plabel" }, "voice name"), ...[0, 1, 2, 3].map(p => h("div", { class: "pcell" + (midi.part === p ? " on" : "") }, partVoiceName(p)))) : h("div", { class: "prow" },
     h("span", { class: "plabel", "data-id": id, "data-op": 0 }, PERF_INDEX[id].label.toLowerCase()),
     ...[0, 1, 2, 3].map(p => h("div", { class: "pcell" + (midi.part === p ? " on" : "") }, control(id, p, { label: "", size: "xs", color, select: true })))));
   return card(title, color, h("div", { class: "pmatrix" }, h("div", { class: "prow head" }, h("span"), ...partHeads()), ...rows));
 }
 function renderParts() {
   return h("div", {},
-    h("p", { class: "dim" }, "Each column is one of the performance's 4 parts. Click a part's header to edit its voice. The Filter switch must be on for a voice's filter to work."),
-    partMatrix("voice & channel", COLORS.osc, ["partBank", "partProgram", "partRcvCh", "partMono", "partFilterSw", "partInsSw"]),
+    h("p", { class: "dim" }, "Each column is one of the performance's 4 parts. Click a part's header to load its voice into the voice editor. Voice names come from patches you've fetched; * means an internal voice as last fetched. The Filter switch must be on for a voice's filter to work."),
+    partMatrix("voice & channel", COLORS.osc, ["partBank", "partProgram", "voiceName", "partRcvCh", "partMono", "partFilterSw", "partInsSw"]),
     partMatrix("mix", COLORS.lvl, ["partVolume", "partPan", "partDry", "partRevSend", "partVarSend"]),
     partMatrix("tone offsets", COLORS.env, ["partAttack", "partDecay", "partRelease", "partFormant", "partFm", "partCutoff", "partReso", "partFegDepth", "partVnBalance"]),
     partMatrix("pitch & play", COLORS.mod, ["partNoteShift", "partDetune", "partPbHigh", "partPbLow", "partPortaSw", "partPortaMode", "partPortaTime", "partPriority", "partNoteReserve"]),
@@ -767,7 +780,37 @@ const KIND_LABEL = { voice: "voice", perf: "perf", fseq: "fseq" };
 function libShown() {
   const q = S.libFilter.toLowerCase(), kind = S.libKind;
   return S.library.map((it, i) => ({ it, i })).filter(({ it }) => (kind === "all" || (it.kind || "voice") === kind) &&
-    (!q || (it.name + " " + (it.tags || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
+    (!q || (it.name + " " + (it.tags || "") + " " + (it.notes || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
+}
+function editLibItem(i) {
+  const it = S.library[i], k = it.kind || "voice", d = $("#libeditdlg");
+  $("#le-name").value = it.name || ""; $("#le-name").maxLength = k === "voice" ? 10 : k === "perf" ? 12 : 8;
+  $("#le-cat").replaceChildren(...CATEGORIES.map((c, n) => h("option", { value: n, selected: (it.category || 0) === n }, c)));
+  $("#le-catrow").hidden = k === "fseq";
+  $("#le-tags").value = it.tags || ""; $("#le-notes").value = it.notes || "";
+  $("#le-src").textContent = it.src ? "From the FS1R: " + it.tags : "";
+  d.onclose = () => {
+    if (d.returnValue !== "ok") return;
+    it.name = $("#le-name").value.trim() || it.name; it.tags = $("#le-tags").value.trim(); it.notes = $("#le-notes").value.trim();
+    if (k !== "fseq") it.category = +$("#le-cat").value;
+    // keep the stored patch in step, so the name and category go to the FS1R with it
+    if (k === "voice") { const v = new Voice(unb64(it.data)); v.name = it.name; v.set("category", 0, it.category); it.data = b64(v.d); }
+    if (k === "perf") { const p = new Performance(unb64(it.data)); p.name = it.name; p.set("pCategory", 0, it.category); it.data = b64(p.d); }
+    saveLib(); renderLibrary(); renderEditor();
+  };
+  d.returnValue = ""; d.showModal(); $("#le-notes").focus();
+}
+// Name of the voice a part plays, from fetched patches in the library. Preset banks never change;
+// internal voices are as of the last fetch.
+function voiceNameFor(bank, num) {
+  if (!bank) return { name: "—" };
+  const b = bank === 1 ? "INT" : "ABCDEFGHIJK"[bank - 2], it = S.library.find(x => x.src === `voice:${b}:${num}`);
+  if (!it) return { name: "?", hint: bank === 1 ? "Fetch internal voices to see names" : `Fetch preset bank ${b} to see names` };
+  return { name: it.name, hint: bank === 1 ? "Internal voice, as last fetched (it may have changed on the FS1R since)" : `Preset ${b}${num + 1}` + (it.notes ? " · " + it.notes : ""), stale: bank === 1, i: S.library.indexOf(it) };
+}
+function partVoiceName(p) {
+  const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
+  return h("span", { class: "vname" + (r.stale ? " stale" : ""), title: r.hint || "" }, r.name + (r.stale ? "*" : ""));
 }
 function deleteShown() {
   const items = libShown(); if (!items.length) return;
@@ -787,7 +830,9 @@ function renderLibrary() {
     const k = it.kind || "voice";
     list.append(h("div", { class: "libitem" + (S.selectedLib === i ? " sel" : ""), onclick: () => loadLib(i), title: it.notes || "" },
       h("div", { class: "ln" }, h("span", { class: "kind k-" + k }, KIND_LABEL[k]), it.name || "(no name)"),
-      h("div", { class: "lm" }, [k === "voice" ? CATEGORIES[it.category] : "", it.tags].filter(Boolean).join(" · ")),
+      h("div", { class: "lm" }, [k !== "fseq" && it.category ? CATEGORIES[it.category] : "", it.tags].filter(Boolean).join(" · ")),
+      it.notes ? h("div", { class: "lnote" }, it.notes) : "",
+      h("button", { class: "icon edit", title: "Edit name, category, tags and notes", onclick: e => { e.stopPropagation(); editLibItem(i); } }, "✎"),
       h("button", { class: "icon del", title: "Delete", onclick: e => { e.stopPropagation(); if (confirm(`Delete "${it.name}" from the library?`)) { S.library.splice(i, 1); saveLib(); renderLibrary(); } } }, "×")));
   }
   if (items.length > S.libShow) list.append(h("button", { class: "more pad", onclick: () => { S.libShow += 300; renderLibrary(); } }, `show more (${items.length - S.libShow} left)`));
@@ -834,7 +879,7 @@ function loadLib(i) {
     if (modeOf(S.tab) === "voice") goMode("perform"); else renderEditor();
     status(`Loaded performance "${S.perf.name}"${send ? " and sent it to the FS1R" : ""}. Its parts play the voices stored at those bank/number slots on the FS1R.`, "ok");
   } else {
-    S.voice = new Voice(unb64(it.data)); afterLoad();
+    S.voice = new Voice(unb64(it.data)); if (it.name) S.voice.name = it.name; afterLoad();
     status(`Loaded "${S.voice.name}"${send ? ` and sent it to part ${midi.part + 1}` : ""}.`, "ok");
   }
   renderLibrary();
@@ -861,7 +906,7 @@ function parseSyx(bytes) {
     if (m[1] !== 0x43 || (m[2] & 0xF0) !== 0 || m[3] !== 0x5E) continue;
     const a = m[6];
     if (((a >= 0x40 && a <= 0x43) || a === 0x51) && m.length >= 9 + VOICE_BYTES + 2) { const v = Voice.fromBulk(m); out.push(libItem("voice", v.name, v.d, { category: v.get("category") })); }
-    else if ((a === 0x10 || a === 0x11) && m.length >= 9 + PERF_BYTES + 2) { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); out.push(libItem("perf", p.name, p.d)); }
+    else if ((a === 0x10 || a === 0x11) && m.length >= 9 + PERF_BYTES + 2) { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); out.push(libItem("perf", p.name, p.d, { category: p.get("pCategory") })); }
     else if (a === 0x60 || a === 0x61) out.push(libItem("fseq", fseqName(m), m));
   }
   return out;
@@ -928,7 +973,7 @@ async function runFetch() {
       try { m = await j.run(); misses = 0; } catch (e) { missed.push(j.label); lastErr = e.message; if (++misses >= 3) { failed = `${j.label}: ${e.message} (3 in a row, so the FS1R seems to have stopped answering)`; break; } continue; }
       let item;
       if (j.t === "voice" || j.t === "pvoice") { const v = Voice.fromBulk(m); item = libItem("voice", v.name, v.d, { category: v.get("category") }); if (skipInit && /^init ?voice$/i.test(v.name.trim())) item = null; }
-      else if (j.t === "perf" || j.t === "pperf") { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); item = libItem("perf", p.name, p.d); if (skipInit && /^init ?perf/i.test(p.name.trim())) item = null; }
+      else if (j.t === "perf" || j.t === "pperf") { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); item = libItem("perf", p.name, p.d, { category: p.get("pCategory") }); if (skipInit && /^init ?perf/i.test(p.name.trim())) item = null; }
       else item = libItem("fseq", fseqName(m), m);
       // presets are selected indirectly; if the unit keeps sending the same patch, it isn't switching
       const data = m.slice(9, -2).join();
@@ -1166,7 +1211,7 @@ function bind() {
   $("#devid").value = store.get("fs1r.dev", 1); midi.deviceId = $("#devid").value - 1;
   $("#devid").onchange = e => { midi.deviceId = Math.max(0, Math.min(15, e.target.value - 1)); store.set("fs1r.dev", midi.deviceId + 1); };
   $("#part").value = store.get("fs1r.part", 1); midi.part = $("#part").value - 1;
-  $("#part").onchange = e => { midi.part = Math.max(0, Math.min(3, e.target.value - 1)); store.set("fs1r.part", midi.part + 1); renderEditor(); };
+  $("#part").onchange = e => selectPart(Math.max(0, Math.min(3, e.target.value - 1)));
   $("#chan").value = store.get("fs1r.chan", 1); midi.channel = $("#chan").value - 1;
   $("#chan").onchange = e => { midi.channel = e.target.value - 1; store.set("fs1r.chan", +e.target.value); };
   $("#autosend").checked = S.autoSend;
@@ -1264,3 +1309,5 @@ function bind() {
 bind(); buildKeyboard(); renderAll(); loadLibrary(); setHints(S.hints); setKeyboard(S.kbd);
 if (!midi.supported) status("This browser has no Web MIDI. Open the editor in Chrome or Edge on a computer to talk to the FS1R. Editing, library and AI still work.", "err");
 else navigator.permissions?.query({ name: "midi", sysex: true }).then(p => { if (p.state === "granted") $("#connect").click(); }).catch(() => {});
+// for automated tests only (open the page with #test)
+if (location.hash === "#test") window.__t = { S, Voice, Performance, b64, unb64, libDB };

@@ -51,11 +51,18 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 .libtools{display:flex;flex-wrap:wrap;gap:6px;padding:10px}
 .libtools input{flex:1 1 100%}
 #liblist{overflow:auto;flex:1}
-.libitem{position:relative;padding:8px 30px 8px 12px;border-top:1px solid #1f2024;cursor:pointer}
+.libitem{position:relative;padding:8px 56px 8px 12px;border-top:1px solid #1f2024;cursor:pointer}
 .libitem:hover{background:var(--panel)} .libitem.sel{background:#172a22}
 .ln{font-family:var(--lcdf);font-size:20px;line-height:1.1} .lm{color:var(--dim);font-size:12px}
 .libitem .del{position:absolute;right:4px;top:9px;border:0;color:var(--dim);visibility:hidden;padding:2px 8px}
-.libitem:hover .del{visibility:visible}
+.libitem:hover .del,.libitem:hover .edit{visibility:visible}
+.libitem .edit{visibility:hidden;position:absolute;right:30px;top:9px;border:0;color:var(--dim);padding:2px 6px}
+.libitem .lnote{font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic}
+#libeditdlg input,#libeditdlg select,#libeditdlg textarea{width:100%;box-sizing:border-box}
+#libeditdlg label{display:block;margin-top:8px;font-size:13px}
+#libeditdlg{width:min(460px,92vw)}
+.vname{display:block;text-transform:none;font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.vname.stale{color:var(--dim)}
 .libhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px;font-size:12.5px;flex-wrap:wrap}
 #libkinds button{padding:2px 8px;font-size:12px}
 .libitem .kind{display:inline-block;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;padding:0 5px;margin-right:6px;border-radius:4px;vertical-align:1px;border:1px solid currentColor}
@@ -425,6 +432,18 @@ dialog h3{font-size:20px}
     <p class="dim" style="font-size:12.5px;margin:10px 0 0">Presets are copied by loading each one on the FS1R, so its current performance is changed during the fetch and put back afterwards. Preset performances need Program Change Rcv and Bank Select Rcv on, with the FS1R in PLAY mode. Preset Fseqs are built into the FS1R and can't be copied, but performances can still use them. Patches you've fetched before are updated, not duplicated.</p>
     <p id="fetchest" style="margin:10px 0 0"></p>
     <p style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button value="cancel">cancel</button><button id="fetchgo" type="button" class="primary">fetch</button></p>
+  </form>
+</dialog>
+<dialog id="libeditdlg">
+  <form method="dialog">
+    <h3 style="margin-top:0">Edit patch</h3>
+    <label for="le-name">Name</label><input id="le-name" type="text" autocomplete="off">
+    <div id="le-catrow"><label for="le-cat">Category</label><select id="le-cat"></select></div>
+    <label for="le-tags">Tags</label><input id="le-tags" type="text" autocomplete="off" placeholder="e.g. INT 12, bass, favourite">
+    <label for="le-notes">Notes</label><textarea id="le-notes" rows="5" placeholder="What it's good for, which knobs to tweak, which song…"></textarea>
+    <p id="le-src" class="dim" style="font-size:12px;margin:6px 0 0"></p>
+    <p class="dim" style="font-size:12px;margin:6px 0 0">Name and category are saved into the patch itself, so they go to the FS1R when you send or write it. Search also looks in notes.</p>
+    <p style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button value="cancel">cancel</button><button value="ok" class="primary">save</button></p>
   </form>
 </dialog>
 <dialog id="askdlg">
