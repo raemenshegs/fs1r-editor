@@ -80,6 +80,7 @@ function setParam(id, op, raw) {
     const c = where.m.set(id, op, raw); if (!c) return null;
     midi.sendChange(c);
     if (where.kind === "perf") {
+      if (id === "partBank" || id === "partProgram") partVoiceChanged(op);
       // a new effect type loads that effect's default settings, as on the FS1R
       const kind = ["revType", "varType", "insType"].indexOf(id);
       if (kind >= 0) for (const d of S.perf.applyFxDefaults(kind)) midi.sendChange(d);
@@ -679,12 +680,22 @@ function selectPart(p) {
 async function loadPartVoice(p) {
   if (midi.ready) {
     status(`Loading part ${p + 1}'s voice from the FS1R…`);
-    try { const m = await midi.requestPartVoice(); if (midi.part !== p) return; pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}". Changes go to part ${p + 1}.`, "ok"); return; }
-    catch (e) { status(`Couldn't load part ${p + 1}'s voice (${e.message}). The editor still holds the previous voice; edits now go to part ${p + 1}.`, "err"); return; }
+    const ticket = S.partLoad = (S.partLoad || 0) + 1;
+    try { const m = await midi.requestPartVoice(p); if (midi.part !== p || ticket !== S.partLoad) return; pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}". Changes go to part ${p + 1}.`, "ok"); return; }
+    catch (e) { if (ticket !== S.partLoad) return; status(`Couldn't load part ${p + 1}'s voice (${e.message}). The editor still holds the previous voice; edits now go to part ${p + 1}.`, "err"); return; }
   }
   const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
   if (r.i != null) { pushUndo(); S.voice = new Voice(unb64(S.library[r.i].data)); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}" (library copy; connect MIDI to edit the FS1R's own).`, "ok"); }
   else status(`Part ${p + 1} selected. Connect MIDI to load its voice.`);
+}
+function refreshVoiceNames() {
+  $$("[data-vname]").forEach(el => el.replaceWith(partVoiceName(+el.dataset.vname)));
+}
+function partVoiceChanged(p) {
+  queueMicrotask(refreshVoiceNames);
+  if (p !== midi.part) return;
+  // knob drags send many numbers; load the voice once the value settles
+  clearTimeout(S.partVoiceTimer); S.partVoiceTimer = setTimeout(() => loadPartVoice(p), 450);
 }
 function renderPanelSafe() { try { updatePanel(); } catch {} }
 // A matrix: one row per parameter, one column per part (like the FS1R's part-assign view)
@@ -810,7 +821,7 @@ function voiceNameFor(bank, num) {
 }
 function partVoiceName(p) {
   const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
-  return h("span", { class: "vname" + (r.stale ? " stale" : ""), title: r.hint || "" }, r.name + (r.stale ? "*" : ""));
+  return h("span", { class: "vname" + (r.stale ? " stale" : ""), title: r.hint || "", "data-vname": p }, r.name + (r.stale ? "*" : ""));
 }
 function deleteShown() {
   const items = libShown(); if (!items.length) return;

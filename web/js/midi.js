@@ -63,16 +63,29 @@ export class FS1RMidi {
   // Dump request: F0 43 2n 5E hh mm ll F7 ; resolves with the bulk message
   // loose: accept any reply with this address-high byte, whatever the low address (some units answer
   // an internal-voice request with a different voice-number byte)
+  // Dump requests run one at a time (a second request used to replace the first, and the first one's
+  // timeout then cancelled the second), and only after queued parameter changes have gone out, so a
+  // voice change made just before is already applied when the FS1R answers.
   request(hh, mm, ll, timeoutMs = 2000, loose = false) {
     if (!this.output) return Promise.reject(new Error("No MIDI output selected"));
     if (!this.input) return Promise.reject(new Error("Select the MIDI input the FS1R is connected to"));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending = null; reject(new Error("No reply from the FS1R. Check MIDI cables, Device No., and that 'Rcv SysEx' is on.")); }, timeoutMs);
-      this.pending = { match: m => m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E && m[6] === hh && (loose || m[8] === ll), resolve, timer };
-      this.send([0xF0, 0x43, 0x20 | this.deviceId, 0x5E, hh, mm, ll, 0xF7]);
-    });
+    const run = async () => {
+      while (this.queue.size || this.timer) await sleep(this.gapMs);
+      return new Promise((resolve, reject) => {
+        const pending = { match: m => m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E && m[6] === hh && (loose || m[8] === ll), resolve };
+        pending.timer = setTimeout(() => { if (this.pending === pending) this.pending = null; reject(new Error("No reply from the FS1R. Check MIDI cables, Device No., and that 'Rcv SysEx' is on.")); }, timeoutMs);
+        this.pending = pending;
+        this.send([0xF0, 0x43, 0x20 | this.deviceId, 0x5E, hh, mm, ll, 0xF7]);
+      });
+    };
+    const p = (this._reqChain || Promise.resolve()).then(run, run);
+    this._reqChain = p.catch(() => {});
+    return p;
   }
-  requestPartVoice() { return this.request(0x40 + this.part, 0, 0, 8000); }
+  async requestPartVoice(part = this.part) {
+    try { return await this.request(0x40 + part, 0, 0, 4000); }
+    catch { await sleep(300); return this.request(0x40 + part, 0, 0, 8000); }
+  }
   requestPerformance() { return this.request(0x10, 0, 0, 8000); }
   requestSystem() { return this.request(0x00, 0, 0, 8000); }
   sendPerformance(perf) { this.send(perf.toBulk(this.deviceId)); }
