@@ -766,10 +766,10 @@ function renderSystem() {
   const grp = (g, color) => row(...SYSTEM.filter(p => p.group === g).map(p => control(p.id, 0, { color, size: "sm", select: true })));
   return h("div", {},
     S.sysFetched ? null : h("p", { class: "warnline" }, "These are default values, not your FS1R's settings yet. Press fetch (with this page open) to load them from the synth."),
-    h("div", { class: "cols" },
-      card("master", COLORS.lvl, grp("Master", COLORS.lvl)),
-      card("midi", COLORS.osc, grp("MIDI", COLORS.osc), h("p", { class: "dim" }, "Receive SysEx isn't shown: switching it off from here would cut the editor off from the synth.")),
-      card("controller numbers", COLORS.mod, grp("Controller numbers", COLORS.mod))));
+    // two columns, each stacking its own cards, so a short card doesn't leave a gap under it
+    h("div", { class: "stack2" },
+      h("div", {}, card("master", COLORS.lvl, grp("Master", COLORS.lvl)), card("controller numbers", COLORS.mod, grp("Controller numbers", COLORS.mod))),
+      h("div", {}, card("midi", COLORS.osc, grp("MIDI", COLORS.osc), h("p", { class: "dim" }, "Receive SysEx isn't shown: switching it off from here would cut the editor off from the synth.")))));
 }
 
 // ------------------------------------------------------------------ render
