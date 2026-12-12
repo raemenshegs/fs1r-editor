@@ -124,8 +124,15 @@ export class FS1RMidi {
 
 
   _recv(data) {
-    if (data[0] !== 0xF0 || !this.pending) return;
+    if (data[0] !== 0xF0) return;
     const m = Array.from(data);
+    // a parameter change the FS1R sends when you edit on its front panel (needs Device No. not Off)
+    if (m[1] === 0x43 && (m[2] & 0xF0) === 0x10 && m[3] === 0x5E && m.length >= 9) {
+      const d = m.slice(7, -1);
+      this.onParam?.(m[4], m[5], m[6], d.length >= 2 ? (d[0] << 7) | d[1] : d[0]);
+      return;
+    }
+    if (!this.pending) return;
     if (this.pending.match(m)) {
       const { resolve, timer } = this.pending; this.pending = null; clearTimeout(timer); resolve(m);
     }

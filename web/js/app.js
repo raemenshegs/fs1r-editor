@@ -691,6 +691,31 @@ async function loadPartVoice(p) {
   if (r.i != null) { pushUndo(); S.voice = new Voice(unb64(S.library[r.i].data)); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}" (library copy; connect MIDI to edit the FS1R's own).`, "ok"); }
   else status(`Part ${p + 1} selected. Connect MIDI to load its voice.`);
 }
+// ---- edits made on the FS1R itself
+// The FS1R sends a parameter change for each front-panel edit. Write it into the matching data and
+// redraw. Addresses are the same as the editor sends, so this just runs the other direction.
+function perfParamAt(off, part) {
+  if (part != null) return Object.values(PERF_INDEX).find(p => p.scope === "part" && p.off === off);
+  return Object.values(PERF_INDEX).find(p => p.scope === "perf" && p.off === off) ||
+    FX_KINDS.flatMap(k => fxParams(S.perf, k)).find(p => p.off === off);
+}
+function writeRaw(bytes, base, p, off, value) {
+  if (p?.wide) { bytes[base + p.off] = (value >> 7) & 127; bytes[base + p.off + 1] = value & 127; }
+  else bytes[base + off] = value & 127;
+}
+function onFs1rParam(hh, mm, ll, value) {
+  let what = null;
+  if (hh === 0x10) { const off = mm * 128 + ll, p = perfParamAt(off); writeRaw(S.perf.d, 0, p, off, value); savePerf(); what = p?.label || "performance"; }
+  else if (hh >= 0x30 && hh <= 0x33) { const part = hh - 0x30, p = perfParamAt(ll, part); writeRaw(S.perf.d, S.perf.base({ scope: "part" }, part), p, ll, value); savePerf(); what = `part ${part + 1} ${p?.label || ""}`; if (p && (p.id === "partBank" || p.id === "partProgram")) partVoiceChanged(part); }
+  else if (hh === 0x00) { const p = Object.values(SYS_INDEX).find(q => q.off === ll); writeRaw(S.sys.d, 0, p, ll, value); saveSys(); what = p?.label || "system"; }
+  else if ((hh >= 0x40 && hh <= 0x43) || (hh >= 0x60 && hh <= 0x63)) {
+    const part = hh & 3; if (part !== midi.part) return; // the editor holds the selected part's voice only
+    const i = hh < 0x60 ? ll : 112 + mm * 62 + ll; if (i < VOICE_BYTES) S.voice.d[i] = value & 127;
+    what = hh < 0x60 ? "voice" : `op ${mm + 1}`;
+  } else return;
+  clearTimeout(S.fromUnitTimer);
+  S.fromUnitTimer = setTimeout(() => { renderEditor(); renderHeader(); renderPanelSafe(); status(`Updated from the FS1R: ${what}.`); }, 60);
+}
 function refreshVoiceNames() {
   $$("[data-vname]").forEach(el => el.replaceWith(partVoiceName(+el.dataset.vname)));
 }
@@ -701,6 +726,7 @@ function partVoiceChanged(p) {
   clearTimeout(S.partVoiceTimer); S.partVoiceTimer = setTimeout(() => loadPartVoice(p), 450);
 }
 function renderPanelSafe() { try { updatePanel(); } catch {} }
+midi.onParam = onFs1rParam;
 // A matrix: one row per parameter, one column per part (like the FS1R's part-assign view)
 function partMatrix(title, color, ids) {
   const rows = ids.map(id => id === "voiceName" ? h("div", { class: "prow" }, h("span", { class: "plabel" }, "voice name"), ...[0, 1, 2, 3].map(p => h("div", { class: "pcell" + (midi.part === p ? " on" : "") }, partVoiceName(p)))) : h("div", { class: "prow" },
