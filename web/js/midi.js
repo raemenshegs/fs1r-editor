@@ -36,7 +36,6 @@ export class FS1RMidi {
   // ---- parameter change: F0 43 1n 5E hh mm ll 00 vv F7 (queued so the FS1R isn't flooded)
   paramChange(hh, mm, ll, value) {
     if (!this.output) return;
-    this.lastLocal = Date.now();
     this.queue.set(`${hh}.${mm}.${ll}`, [0xF0, 0x43, 0x10 | this.deviceId, 0x5E, hh, mm, ll, (value >> 7) & 127, value & 127, 0xF7]);
     if (!this.timer) this._pump();
   }
@@ -58,7 +57,7 @@ export class FS1RMidi {
   }
 
   // ---- bulk
-  sendVoiceToPart(voice) { this.lastLocal = Date.now(); this.send(voice.toBulk(this.deviceId, 0x40 + this.part, 0, 0)); }
+  sendVoiceToPart(voice) { this.send(voice.toBulk(this.deviceId, 0x40 + this.part, 0, 0)); }
   writeVoiceToInternal(voice, slot) { this.send(voice.toBulk(this.deviceId, 0x51, 0, slot)); }
 
   // Dump request: F0 43 2n 5E hh mm ll F7 ; resolves with the bulk message
@@ -89,7 +88,7 @@ export class FS1RMidi {
   }
   requestPerformance() { return this.request(0x10, 0, 0, 8000); }
   requestSystem() { return this.request(0x00, 0, 0, 8000); }
-  sendPerformance(perf) { this.lastLocal = Date.now(); this.send(perf.toBulk(this.deviceId)); }
+  sendPerformance(perf) { this.send(perf.toBulk(this.deviceId)); }
   // A performance / part / system parameter change ({hh, mm, ll, value} from the model)
   sendChange(c) { if (c) this.paramChange(c.hh, c.mm, c.ll, c.value); }
   cc(num, value) { this.send([0xB0 | this.channel, num & 127, value & 127]); }
