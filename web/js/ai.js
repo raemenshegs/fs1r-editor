@@ -258,7 +258,7 @@ export class Assistant {
       while (i > 0 && !(src[i].role === "user" && Array.isArray(src[i].content) && src[i].content[0]?.snapshot !== undefined)) i--;
       src = src.slice(i);
     }
-    const msgs = src.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(({ snapshot, ...b }) => b) } : m);
+    const msgs = src.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(({ snapshot, examples, ...b }) => b) } : m);
     if (lite) return msgs;
     const last = msgs[msgs.length - 1];
     if (last && Array.isArray(last.content) && last.content.length) {
@@ -343,9 +343,14 @@ export class Assistant {
     if (!this.local && (this.provider === "groq" ? !this.groqKey : !this.apiKey)) throw new Error(`Add your ${this.provider === "groq" ? "Groq" : "Anthropic"} API key in the assistant settings (⚙) first.`);
     // The live patch travels with each user message, so the system prompt never changes
     // Only the newest snapshot of the patch is kept in full: older ones are shortened, so long chats stay cheap
-    for (const m of this.messages) if (m.role === "user" && Array.isArray(m.content) && m.content[0]?.snapshot) m.content[0] = { type: "text", text: "[earlier patch snapshot omitted — see the latest one]", snapshot: true };
+    for (const m of this.messages) if (m.role === "user" && Array.isArray(m.content)) m.content = m.content.map(c =>
+      c.snapshot ? { type: "text", text: "[earlier patch snapshot omitted — see the latest one]", snapshot: true } :
+      c.examples ? { type: "text", text: "[saved recipes shown earlier omitted]", examples: true } : c);
+    // saved recipes that match this request (from the editor's recipe book), as worked examples
+    const examples = this.getExamples?.(text) || "";
     this.messages.push({ role: "user", content: [
       { type: "text", snapshot: true, text: "=== CURRENT PATCH (live, as of this message) ===\n" + patchSummary(this.getVoice()) + "\n\n" + perfSummary(this.getPerf()) },
+      ...(examples ? [{ type: "text", examples: true, text: examples }] : []),
       { type: "text", text },
     ] });
     let failedCalls = 0;

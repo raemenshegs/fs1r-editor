@@ -865,7 +865,7 @@ function libShown() {
     (!q || (it.name + " " + (it.tags || "") + " " + (it.notes || "") + " " + (CATEGORIES[it.category] || "")).toLowerCase().includes(q)));
 }
 function editLibItem(i) {
-  const it = S.library[i], k = it.kind || "voice", d = $("#libeditdlg");
+  const it = S.library[i], k = it.kind || "voice", d = $("#libeditdlg"); S.editingLib = i; $("#le-recipe").hidden = k !== "voice";
   $("#le-name").value = it.name || ""; $("#le-name").maxLength = k === "voice" ? 10 : k === "perf" ? 12 : 8;
   $("#le-cat").replaceChildren(...CATEGORIES.map((c, n) => h("option", { value: n, selected: (it.category || 0) === n }, c)));
   $("#le-catrow").hidden = k === "fseq";
@@ -1126,11 +1126,81 @@ function md(s) {
   t = t.replace(/(^|\n)((?:[-*] .+(?:\n|$))+)/g, (m, pre, block) => pre + "<ul>" + block.trim().split("\n").map(l => "<li>" + l.replace(/^[-*] /, "") + "</li>").join("") + "</ul>");
   return t.replace(/\n/g, "<br>");
 }
+// ------------------------------------------------------------------ recipe book
+// Sounds that worked, saved with the request that produced them. Matching recipes go to the assistant
+// as worked examples, so it can adapt one instead of designing from scratch (fewer turns, better results
+// from small models). Matching is plain word overlap, done here, with no AI.
+S.recipes = [];
+const STOP = new Set("a an the and or of for to with in on into my me i it its this that some like more less make give create want need sound patch voice please can you something kind sort bit".split(" "));
+const SYN = { rhodes: "ep", wurli: "ep", wurlitzer: "ep", "e-piano": "ep", epiano: "ep", electric: "ep", dx: "ep", keys: "piano", bells: "bell", chime: "bell", chimes: "bell", glock: "bell", basses: "bass", sub: "bass", pads: "pad", strings: "string", horn: "brass", horns: "brass", trumpet: "brass", vox: "vocal", voice: "vocal", choir: "vocal", vowel: "vocal", formant: "vocal", leads: "lead", plucked: "pluck", plucks: "pluck", organs: "organ", drums: "perc", drum: "perc", percussion: "perc", fx: "sfx" };
+const words = t => String(t || "").toLowerCase().replace(/[^a-z0-9\- ]+/g, " ").split(/\s+/).filter(w => w.length > 1 && !STOP.has(w)).map(w => SYN[w] || w.replace(/s$/, ""));
+async function loadRecipes() { try { const r = await libDB.get("recipes"); if (Array.isArray(r)) S.recipes = r; } catch {} }
+function saveRecipes() { libDB.put("recipes", S.recipes).catch(() => status("Couldn't save recipes.", "err")); }
+function findRecipes(text, n) {
+  const q = new Set(words(text)); if (!q.size) return [];
+  return S.recipes.map(r => {
+    const title = new Set(words(r.title)), body = new Set(words([r.prompt, r.tags, r.notes, CATEGORIES[r.category]].join(" ")));
+    let score = 0; for (const w of q) score += title.has(w) ? 3 : body.has(w) ? 1 : 0;
+    return { r, score };
+  }).filter(x => x.score >= 2).sort((a, b) => b.score - a.score || (b.r.uses || 0) - (a.r.uses || 0)).slice(0, n).map(x => x.r);
+}
+function recipeExamples(hits) {
+  return "=== SAVED RECIPES (sounds the user saved from earlier sessions because they worked) ===\n" +
+    "If one is close to the request, adapt it: copy its key settings (algorithm, ratios, levels, envelopes, effects) into the patch, then adjust. Ignore any that don't fit.\n\n" +
+    hits.map(r => `### ${r.title}${r.category ? ` (${CATEGORIES[r.category]})` : ""}\nRequest: ${r.prompt}${r.notes ? `\nNotes: ${r.notes}` : ""}\n${r.summary.slice(0, 1800)}`).join("\n\n");
+}
+let pendingExamples = "";
+ai.getExamples = () => pendingExamples;
+function fxLine() { return `Effects: reverb ${S.perf.show("revType")}, variation ${S.perf.show("varType")}, insertion ${S.perf.show("insType")}.`; }
+function recipeFromCurrent(prompt) {
+  return { id: Date.now() + Math.random(), title: (S.voice.name || prompt).trim(), prompt, category: S.voice.get("category"), notes: "", tags: "", data: b64(S.voice.d), summary: patchSummary(S.voice) + "\n" + fxLine(), created: new Date().toISOString(), uses: 0 };
+}
+function editRecipe(r, isNew) {
+  const d = $("#recipedlg");
+  $("#rc-title").value = r.title; $("#rc-prompt").value = r.prompt; $("#rc-notes").value = r.notes || ""; $("#rc-tags").value = r.tags || "";
+  $("#rc-cat").replaceChildren(...CATEGORIES.map((c, n) => h("option", { value: n, selected: (r.category || 0) === n }, c)));
+  d.onclose = () => {
+    if (d.returnValue !== "ok") return;
+    Object.assign(r, { title: $("#rc-title").value.trim() || r.title, prompt: $("#rc-prompt").value.trim(), notes: $("#rc-notes").value.trim(), tags: $("#rc-tags").value.trim(), category: +$("#rc-cat").value });
+    if (isNew) S.recipes.unshift(r);
+    saveRecipes(); if ($("#recipesdlg").open) renderRecipes();
+    status(isNew ? `Saved recipe "${r.title}". Requests with similar words will use it as an example.` : `Updated recipe "${r.title}".`, "ok");
+  };
+  d.returnValue = ""; d.showModal(); $("#rc-title").focus();
+}
+function renderRecipes() {
+  const q = words($("#rc-search").value), list = $("#rc-list");
+  const items = S.recipes.filter(r => !q.length || q.every(w => words([r.title, r.prompt, r.notes, r.tags, CATEGORIES[r.category]].join(" ")).some(x => x.includes(w))));
+  list.replaceChildren(...(items.length ? items.map(r => h("div", { class: "rcitem" },
+    h("div", {}, h("b", {}, r.title), r.category ? h("span", { class: "dim" }, " · " + CATEGORIES[r.category]) : "", r.uses ? h("span", { class: "dim" }, ` · used ${r.uses}×`) : "",
+      h("div", { class: "dim" }, "“" + r.prompt + "”"), r.notes ? h("div", { class: "lnote" }, r.notes) : ""),
+    h("div", { class: "rcbtns" },
+      h("button", { title: "Load this sound into the voice editor (and the selected part) to start from it", onclick: () => { pushUndo(); S.voice = new Voice(unb64(r.data)); afterLoad(); $("#recipesdlg").close(); status(`Loaded recipe "${r.title}". Ask the assistant to adjust it from here.`, "ok"); } }, "load"),
+      h("button", { onclick: () => editRecipe(r, false) }, "edit"),
+      h("button", { class: "icon", title: "Delete", onclick: () => { if (confirm(`Delete recipe "${r.title}"?`)) { S.recipes.splice(S.recipes.indexOf(r), 1); saveRecipes(); renderRecipes(); } } }, "×"))))
+    : [h("p", { class: "dim" }, S.recipes.length ? "No matches." : "No recipes yet. When the assistant makes a sound you like, click “save as recipe” under its reply. You can also save any library voice as a recipe from its ✎ box.")]));
+  $("#rc-count").textContent = S.recipes.length + (S.recipes.length === 1 ? " recipe" : " recipes");
+}
+function exportRecipes() {
+  const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify({ fs1rRecipes: 1, recipes: S.recipes }, null, 1)], { type: "application/json" })), download: "fs1r-recipes.json" });
+  document.body.append(a); a.click(); a.remove();
+}
+async function importRecipes(file) {
+  try {
+    const j = JSON.parse(await file.text()), got = (j.recipes || []).filter(r => r && r.data && r.summary);
+    const have = new Set(S.recipes.map(r => r.data + r.prompt)); const fresh = got.filter(r => !have.has(r.data + r.prompt));
+    S.recipes.unshift(...fresh); saveRecipes(); renderRecipes(); status(`Imported ${fresh.length} recipe${fresh.length === 1 ? "" : "s"}${got.length > fresh.length ? ` (${got.length - fresh.length} already here)` : ""}.`, "ok");
+  } catch (e) { status("That isn't a recipes file: " + e.message, "err"); }
+}
+
 function chatMsg(kind, html) { const el = h("div", { class: "msg " + kind }); el.innerHTML = html; $("#chatlog").append(el); el.scrollIntoView({ block: "end" }); return el; }
 async function sendChat(text) {
   text = text.trim(); if (!text || S.chatBusy) return;
   $("#chatin").value = ""; $("#chips").hidden = true;
   chatMsg("user", esc(text));
+  const hits = findRecipes(text, ai.provider === "anthropic" ? 3 : 2);
+  pendingExamples = hits.length ? recipeExamples(hits) : "";
+  if (hits.length) { hits.forEach(r => r.uses = (r.uses || 0) + 1); saveRecipes(); chatMsg("note", "using saved recipe" + (hits.length > 1 ? "s" : "") + ": " + hits.map(r => `<b>${esc(r.title)}</b>`).join(", ")); }
   const thinking = chatMsg("ai thinking", "");
   const who = ai.who, via = ai.providerName.toLowerCase();
   const t0 = Date.now(); let step = "asking " + who;
@@ -1150,7 +1220,13 @@ async function sendChat(text) {
   } catch (e) { chatMsg("error", esc(e.message)); status(e.message, "err"); }
   S.aiBatch = false;
   if (changedAny) { S.undo.push(before); if (S.undo.length > 100) S.undo.shift(); S.redo = []; renderHeader(); }
+  pendingExamples = "";
   clearInterval(timer); thinking.remove();
+  if (changedAny) {
+    // offer to keep this result; the recipe stores the sound as it is when the button is clicked
+    const offer = chatMsg("recipe-offer", "");
+    offer.append(h("button", { title: "Like this sound? Save it with your request, so similar requests start from it", onclick: () => editRecipe(recipeFromCurrent(text), true) }, "save as recipe"));
+  }
   S.chatBusy = false; $("#chatsend").textContent = "send"; $("#chatsend").classList.add("primary");
 }
 
@@ -1381,6 +1457,17 @@ function bind() {
   };
   $("#aidlg").addEventListener("close", showSwitch);
   showSwitch();
+  $("#recipes").onclick = () => { $("#rc-search").value = ""; renderRecipes(); $("#recipesdlg").showModal(); };
+  $("#rc-search").oninput = renderRecipes;
+  $("#rc-export").onclick = exportRecipes;
+  $("#rc-import").onclick = () => $("#rc-file").click();
+  $("#rc-file").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importRecipes(f); };
+  $("#rc-save").onclick = () => editRecipe(recipeFromCurrent(""), true);
+  $("#le-recipe").onclick = () => {
+    const it = S.library[S.editingLib]; if (!it) return;
+    const v = new Voice(unb64(it.data)); $("#libeditdlg").close();
+    editRecipe({ ...recipeFromCurrent(it.name), title: it.name, category: it.category || 0, notes: it.notes || "", tags: it.tags || "", data: it.data, summary: patchSummary(v) }, true);
+  };
   $("#newchat").onclick = () => { ai.reset(); $("#chatlog").replaceChildren(); $("#chips").hidden = false; };
   $$(".mobnav button").forEach(b => b.onclick = () => { document.body.dataset.pane = b.dataset.pane; $$(".mobnav button").forEach(x => x.classList.toggle("on", x === b)); });
   $("#oct").textContent = octLabel();
@@ -1388,7 +1475,7 @@ function bind() {
   $("#octup").onclick = () => { S.octave = Math.min(3, S.octave + 1); $("#oct").textContent = octLabel(); };
 }
 
-bind(); buildKeyboard(); renderAll(); loadLibrary(); setHints(S.hints); setKeyboard(S.kbd);
+bind(); buildKeyboard(); renderAll(); loadLibrary(); loadRecipes(); setHints(S.hints); setKeyboard(S.kbd);
 if (!midi.supported) status("This browser has no Web MIDI. Open the editor in Chrome or Edge on a computer to talk to the FS1R. Editing, library and AI still work.", "err");
 else navigator.permissions?.query({ name: "midi", sysex: true }).then(p => { if (p.state === "granted") $("#connect").click(); }).catch(() => {});
 // for automated tests only (open the page with #test)

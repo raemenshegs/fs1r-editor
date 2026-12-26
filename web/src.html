@@ -61,6 +61,15 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 #libeditdlg input,#libeditdlg select,#libeditdlg textarea{width:100%;box-sizing:border-box}
 #libeditdlg label{display:block;margin-top:8px;font-size:13px}
 #libeditdlg{width:min(460px,92vw)}
+#recipesdlg{width:min(620px,94vw)} #recipedlg{width:min(460px,92vw)}
+#recipedlg input,#recipedlg select,#recipedlg textarea{width:100%;box-sizing:border-box}
+#recipedlg label{display:block;margin-top:8px;font-size:13px}
+#rc-list{max-height:52vh;overflow:auto;margin-top:8px}
+.rcitem{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
+.rcbtns{display:flex;gap:6px;flex:none}
+.msg.note{font-size:12px;color:var(--dim);padding:2px 10px;background:none}
+.msg.recipe-offer{background:none;padding:0 10px}
+.msg.recipe-offer button{font-size:12px;padding:3px 10px}
 .vname{display:block;text-transform:none;font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .vname.stale{color:var(--dim)}
 .libhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px;font-size:12.5px;flex-wrap:wrap}
@@ -373,7 +382,7 @@ dialog h3{font-size:20px}
 
   <section id="chat">
     <div class="chathead"><b>sound assistant</b>
-      <div id="provsw" class="seg" role="group" aria-label="AI provider"><button type="button" data-prov="anthropic">claude</button><button type="button" data-prov="groq">groq</button><button type="button" data-prov="ollama">local</button></div><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
+      <div id="provsw" class="seg" role="group" aria-label="AI provider"><button type="button" data-prov="anthropic">claude</button><button type="button" data-prov="groq">groq</button><button type="button" data-prov="ollama">local</button></div><button id="recipes" title="Your recipe book: sounds you saved, used as examples for similar requests">recipes</button><button id="newchat" title="Start a new conversation">new</button><button id="aisettings" class="icon" aria-label="AI settings" title="API key and model">⚙</button></div>
     <div id="chatlog"></div>
     <div id="chips">
       <button>Explain how this patch works</button>
@@ -457,7 +466,29 @@ dialog h3{font-size:20px}
     <label for="le-tags">Tags</label><input id="le-tags" type="text" autocomplete="off" placeholder="e.g. INT 12, bass, favourite">
     <label for="le-notes">Notes</label><textarea id="le-notes" rows="5" placeholder="What it's good for, which knobs to tweak, which song…"></textarea>
     <p id="le-src" class="dim" style="font-size:12px;margin:6px 0 0"></p>
+    <p style="margin:8px 0 0"><button type="button" id="le-recipe" title="Add this voice to the recipe book, so the assistant uses it as an example for similar requests">save as AI recipe</button></p>
     <p class="dim" style="font-size:12px;margin:6px 0 0">Name and category are saved into the patch itself, so they go to the FS1R when you send or write it. Search also looks in notes.</p>
+    <p style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button value="cancel">cancel</button><button value="ok" class="primary">save</button></p>
+  </form>
+</dialog>
+<dialog id="recipesdlg">
+  <form method="dialog">
+    <h3 style="margin-top:0">Recipe book <span id="rc-count" class="dim" style="font-size:13px;font-weight:400"></span></h3>
+    <p class="dim" style="font-size:12.5px;margin-top:0">Sounds you saved because they worked. When a request uses similar words (“EP”, “bell”, “brass pad”), the closest recipes are sent to the assistant as examples, so it adapts one instead of starting from scratch. This happens on your Mac, with no extra AI request.</p>
+    <input id="rc-search" type="search" placeholder="search recipes" autocomplete="off" style="width:100%;box-sizing:border-box">
+    <div id="rc-list"></div>
+    <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" id="rc-save" title="Save the voice in the editor now as a recipe">save current voice</button><button type="button" id="rc-export">export</button><button type="button" id="rc-import">import</button><input id="rc-file" type="file" accept=".json,application/json" hidden><span style="flex:1"></span><button value="close" class="primary">done</button></p>
+  </form>
+</dialog>
+<dialog id="recipedlg">
+  <form method="dialog">
+    <h3 style="margin-top:0">Save recipe</h3>
+    <label for="rc-title">Title</label><input id="rc-title" type="text" autocomplete="off">
+    <label for="rc-prompt">What it is / what you asked for</label><input id="rc-prompt" type="text" autocomplete="off" placeholder="e.g. warm 70s Rhodes EP with tremolo">
+    <label for="rc-cat">Category</label><select id="rc-cat"></select>
+    <label for="rc-tags">Tags</label><input id="rc-tags" type="text" autocomplete="off" placeholder="e.g. ep, mellow, chorus">
+    <label for="rc-notes">Notes (what makes it work, what to tweak)</label><textarea id="rc-notes" rows="4"></textarea>
+    <p class="dim" style="font-size:12px;margin:6px 0 0">Words in the title, request and tags decide which future requests use this recipe.</p>
     <p style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button value="cancel">cancel</button><button value="ok" class="primary">save</button></p>
   </form>
 </dialog>
