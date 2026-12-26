@@ -1446,9 +1446,9 @@ function bind() {
   $("#ollamacheck").onclick = checkOllama;
   $("#ollamamodel").addEventListener("change", e => { ai.ollamaModel = e.target.value.trim() || "qwen3:8b"; showSwitch(); checkOllama(); });
   $("#ollamaurl").addEventListener("change", e => { ai.ollamaUrl = e.target.value.trim() || "http://localhost:11434"; checkOllama(); });
-  const showSwitch = () => $$("#provsw button").forEach(b => { const on = b.dataset.prov === ai.provider; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = on ? ai.providerName : "Switch the assistant to " + b.textContent; });
+  const showSwitch = () => { $("#provsw").value = ai.provider; $("#provsw").title = "Answering: " + ai.providerName; };
   const setProvider = v => { if (ai.provider === v) return; ai.provider = v; showSwitch(); status(`Assistant now uses ${ai.providerName}.`, "ok"); };
-  $$("#provsw button").forEach(b => b.onclick = () => setProvider(b.dataset.prov));
+  $("#provsw").onchange = e => setProvider(e.target.value);
   $("#provider").onchange = () => { showProv(); setProvider($("#provider").value); if (ai.local) checkOllama(); };
   $("#apikey").addEventListener("input", e => ai.apiKey = e.target.value.trim());
   $("#model").addEventListener("change", e => { ai.model = e.target.value; showSwitch(); });
