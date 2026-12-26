@@ -1004,6 +1004,57 @@ function exportSyx(voices, filename) {
   document.body.append(a); a.click(); a.remove();
 }
 
+// ---- full backup / restore of the FS1R's memory as one .syx file
+function saveFile(bytes, name) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+async function runBackup() {
+  if (S.fetching) { S.fetchStop = true; status("Stopping the backup after this item…"); return; }
+  if (!midi.ready) return status("Connect MIDI first.", "err");
+  if (!confirm("Back up the FS1R's system settings, 128 internal performances, internal voices and internal Fseqs to one .syx file?\n\nThis reads everything fresh from the unit and takes around 10-15 minutes. Nothing on the FS1R is changed.")) return;
+  S.fetching = true; S.fetchStop = false; $("#libbackup").textContent = "stop backup"; $("#libbackup").classList.add("busy");
+  const jobs = [{ label: "system settings", run: () => midi.requestSystem() }];
+  for (let n = 0; n < 128; n++) jobs.push({ label: `performance ${n + 1}`, run: () => midi.requestInternalPerformance(n) });
+  for (let n = 0; n < 128; n++) jobs.push({ label: `voice ${n + 1}`, t: "voice", n, run: () => midi.requestInternalVoice(n) });
+  for (let n = 0; n < 6; n++) jobs.push({ label: `Fseq ${n + 1}`, t: "fseq", run: () => midi.requestInternalFseq(n) });
+  const got = [], missed = []; let misses = 0, voicesDone = false, noFseq = false, failed = null; const t0 = Date.now();
+  for (let k = 0; k < jobs.length && !S.fetchStop; k++) {
+    const j = jobs[k], left = k ? (Date.now() - t0) / k * (jobs.length - k) / 1000 : jobs.length * 2.5;
+    status(`Backing up ${j.label} (${k + 1}/${jobs.length}) · ${mmss(left)} left`);
+    try { got.push(await j.run()); misses = 0; }
+    catch (e) {
+      // with Mem = IntVoice64 the FS1R has 64 voices (65-128 don't answer); with IntVoice128 it has no Fseqs
+      if (j.t === "fseq") { noFseq = true; while (jobs[k + 1]?.t === "fseq") k++; continue; }
+      if (j.t === "voice" && j.n >= 64 && got.some(m => m[6] === 0x51)) { voicesDone = true; while (jobs[k + 1]?.t === "voice") k++; continue; }
+      missed.push(j.label); if (++misses >= 3) { failed = `${j.label}: ${e.message}`; break; }
+    }
+  }
+  S.fetching = false; $("#libbackup").textContent = "backup"; $("#libbackup").classList.remove("busy");
+  if (!got.length) return status("Backup failed: " + (failed || "nothing received"), "err");
+  const bytes = got.flatMap(m => Array.from(m)), d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  saveFile(bytes, `fs1r-backup-${stamp}${failed || S.fetchStop ? "-partial" : ""}.syx`);
+  const c = a => got.filter(m => a.includes(m[6])).length;
+  const summary = `Saved a backup: system ${c([0x00])}, ${c([0x11])} performances, ${c([0x51])} voices, ${c([0x61])} Fseqs` + (noFseq ? " (none on the unit)" : "") + (missed.length ? `. Missing: ${missed.join(", ")}` : "") + (failed ? `. Stopped at ${failed}` : S.fetchStop ? " (stopped early)" : "") + ".";
+  status(summary, failed || missed.length || S.fetchStop ? "err" : "ok");
+}
+async function runRestore(file) {
+  if (!midi.ready) return status("Connect MIDI first.", "err");
+  const bytes = new Uint8Array(await file.arrayBuffer()), msgs = [];
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0xF0) { let j = i + 1; while (j < bytes.length && bytes[j] !== 0xF7) j++; const m = Array.from(bytes.slice(i, j + 1)); i = j; if (m[1] === 0x43 && (m[2] & 0xF0) === 0 && m[3] === 0x5E) msgs.push(m); }
+  const c = a => msgs.filter(m => a.includes(m[6])).length;
+  if (!msgs.length) return status("No FS1R data found in that file.", "err");
+  if (!confirm(`Restore "${file.name}" to the FS1R?\n\nIt contains: system ${c([0x00])}, ${c([0x10, 0x11])} performances, ${c([0x40, 0x41, 0x42, 0x43, 0x51])} voices, ${c([0x60, 0x61])} Fseqs.\n\nThis OVERWRITES those slots on the FS1R. Memory Protect must be off. Fseqs only restore when Mem is IntVoice64, and with IntVoice64 only voices 1-64 are kept.`)) return;
+  S.fetching = true; S.fetchStop = false;
+  for (let k = 0; k < msgs.length && !S.fetchStop; k++) {
+    const m = msgs[k]; m[2] = midi.deviceId; midi.lastLocal = Date.now(); midi.send(m);
+    status(`Restoring ${k + 1}/${msgs.length}…`);
+    await new Promise(r => setTimeout(r, 120 + m.length / 3)); // give the FS1R time to receive and store each one
+  }
+  S.fetching = false;
+  status(`Restored ${msgs.length} items from "${file.name}". Fetch to check them in the editor.`, "ok");
+}
+
 // ---- fetch from the FS1R
 const BANKS = "ABCDEFGHIJK".split("");
 const FETCH_SECS = { voice: 2, perf: 2, fseq: 8, pvoice: 2.5, pperf: 2.5 }; // rough, per patch
@@ -1427,6 +1478,9 @@ function bind() {
   $("#libexport").onclick = () => { const v = S.library.filter(it => (it.kind || "voice") === "voice"); if (!v.length) return; exportSyx(v.slice(0, 128).map(it => new Voice(unb64(it.data))), "fs1r-library.syx"); };
   $("#exportone").onclick = () => exportSyx([S.voice], (S.voice.name || "voice").replace(/\W+/g, "_") + ".syx");
   $("#libfetch").onclick = openFetch;
+  $("#libbackup").onclick = runBackup;
+  $("#librestore").onclick = () => $("#restorefile").click();
+  $("#restorefile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) runRestore(f); };
   $("#libdel").onclick = deleteShown;
   $("#fetchdlg").addEventListener("change", updateFetchEstimate);
   $$("#fetchdlg [data-all]").forEach(b => b.onclick = () => { const boxes = $$(`#fetchdlg input[name^=${b.dataset.all}]`), on = !boxes.every(c => c.checked); boxes.forEach(c => c.checked = on); updateFetchEstimate(); });
