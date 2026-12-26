@@ -127,6 +127,12 @@ export class FS1RMidi {
     await sleep(400);
     return this._paced(0x10, 0);
   }
+  // Send an Fseq bulk to the current (edit buffer) Fseq, writing nothing to memory
+  sendFseqToEditBuffer(msg) {
+    const m = Array.from(msg); m[2] = this.deviceId; m[6] = 0x60; m[7] = 0; m[8] = 0;
+    let sum = 0; for (let i = 4; i < m.length - 2; i++) sum += m[i];
+    m[m.length - 2] = (128 - (sum & 127)) & 127; this.lastLocal = Date.now(); this.send(m);
+  }
   // Write an Fseq bulk (as received) into internal Fseq slot 0-5
   writeFseqToInternal(msg, slot) {
     const m = Array.from(msg); m[2] = this.deviceId; m[6] = 0x61; m[7] = 0; m[8] = slot;

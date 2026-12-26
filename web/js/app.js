@@ -970,8 +970,10 @@ function loadLib(i) {
 }
 async function writeFseq(it) {
   if (!midi.ready) return status("Connect MIDI to send an Fseq to the FS1R.", "err");
-  const n = await askText(`Write Fseq "${it.name}" to the FS1R`, "", "Internal Fseq slot 1-6. This overwrites that slot on the FS1R.");
-  const slot = parseInt(n, 10); if (!(slot >= 1 && slot <= 6)) return;
+  const n = await askText(`Send Fseq "${it.name}" to the FS1R`, "0", "0 = audition: send it to the FS1R's Fseq edit buffer, overwriting nothing. 1-6 = write it to that internal Fseq slot (the FS1R's memory must be set to IntVoice64 for internal Fseqs).");
+  if (n == null || n.trim() === "") return;
+  const slot = parseInt(n, 10); if (!(slot >= 0 && slot <= 6)) return status("Enter 0 to audition, or a slot from 1 to 6.", "err");
+  if (slot === 0) { midi.sendFseqToEditBuffer(unb64(it.data)); return status(`Sent Fseq "${it.name}" to the FS1R's Fseq edit buffer (nothing overwritten).`, "ok"); }
   midi.writeFseqToInternal(unb64(it.data), slot - 1);
   status(`Wrote Fseq "${it.name}" to internal Fseq ${slot}. Choose it in perform → fseq.`, "ok");
 }
