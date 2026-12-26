@@ -922,12 +922,14 @@ function renderLibrary() {
 }
 function renderPorts() {
   const { inputs, outputs } = midi.ports();
-  const fill = (sel, ports, cur, key) => {
+  const fill = (sel, ports, cur, key, optional) => {
     const saved = store.get(key, "");
-    sel.replaceChildren(h("option", { value: "" }, ports.length ? "— choose —" : "none found"), ...ports.map(p => h("option", { value: p.id, selected: (cur ? cur.id : saved) === p.id }, p.name)));
+    sel.replaceChildren(h("option", { value: "" }, optional ? "none" : ports.length ? "— choose —" : "none found"), ...ports.map(p => h("option", { value: p.id, selected: (cur ? cur.id : saved) === p.id }, p.name)));
   };
   fill($("#min"), inputs, midi.input, "fs1r.in"); fill($("#mout"), outputs, midi.output, "fs1r.out");
   if (!midi.input && $("#min").value) midi.setInput($("#min").value);
+  fill($("#mkeys"), inputs, midi.keysIn, "fs1r.keys", true);
+  if (!midi.keysIn && $("#mkeys").value) midi.setKeys($("#mkeys").value);
   if (!midi.output && $("#mout").value) midi.setOutput($("#mout").value);
   $("#midi-led").className = "led" + (midi.ready ? " on" : "");
 }
@@ -1365,6 +1367,7 @@ function bind() {
   };
   midi.onPorts = renderPorts;
   $("#min").onchange = e => { midi.setInput(e.target.value); store.set("fs1r.in", e.target.value); renderPorts(); };
+  $("#mkeys").onchange = e => { midi.setKeys(e.target.value); store.set("fs1r.keys", e.target.value); renderPorts(); status(midi.keysIn ? `Playing the FS1R from ${midi.keysIn.name} (channel ${midi.channel + 1}).` : "Controller keyboard off."); };
   $("#mout").onchange = e => { midi.setOutput(e.target.value); store.set("fs1r.out", e.target.value); renderPorts(); };
   $("#devid").value = store.get("fs1r.dev", 1); midi.deviceId = $("#devid").value - 1;
   $("#devid").onchange = e => { midi.deviceId = Math.max(0, Math.min(15, e.target.value - 1)); store.set("fs1r.dev", midi.deviceId + 1); };

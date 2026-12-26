@@ -23,10 +23,22 @@ export class FS1RMidi {
     if (!this.access) return { inputs: [], outputs: [] };
     return { inputs: [...this.access.inputs.values()], outputs: [...this.access.outputs.values()] };
   }
-  setInput(id) {
-    if (this.input) this.input.onmidimessage = null;
-    this.input = this.ports().inputs.find(p => p.id === id) || null;
-    if (this.input) this.input.onmidimessage = e => this._recv(e.data);
+  // "in" is the port the FS1R answers on; "keys" is a controller keyboard whose notes are passed to the FS1R.
+  // They can be the same port.
+  setInput(id) { this.input = this.ports().inputs.find(p => p.id === id) || null; this._bindInputs(); }
+  setKeys(id) { this.keysIn = this.ports().inputs.find(p => p.id === id) || null; this._bindInputs(); }
+  _bindInputs() {
+    for (const p of this.ports().inputs) if (p !== this.input && p !== this.keysIn) p.onmidimessage = null;
+    for (const p of new Set([this.input, this.keysIn].filter(Boolean)))
+      p.onmidimessage = e => { if (p === this.input) this._recv(e.data); if (p === this.keysIn) this._thru(e.data); };
+  }
+  // Pass notes, controllers, pitch bend and aftertouch through to the FS1R on the editor's note channel
+  _thru(d) {
+    if (!d.length || d[0] >= 0xF0 || d[0] < 0x80) return; // skip SysEx, clock, active sensing
+    const st = d[0] & 0xF0;
+    if (st === 0xC0) return; // program changes from the controller would switch the FS1R's performance
+    const m = Array.from(d); m[0] = st | this.channel; this.send(m);
+    this.onKeys?.(m);
   }
   setOutput(id) { this.output = this.ports().outputs.find(p => p.id === id) || null; }
   get ready() { return !!this.output; }
