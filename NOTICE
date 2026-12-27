@@ -14,3 +14,7 @@ The parameter map (web/js/params.js) follows the Yamaha FS1R Data List (MIDI Dat
 The sound-design notes (web/knowledge/) are original summaries; they draw on Chowning & Bristow,
 "FM Theory & Applications" (Yamaha, 1986), Thor Zollinger, "FM Synthesis of Real Instruments" (2016),
 and the Yamaha FS1R manuals.
+
+words/fseq-neutral-voice.syx is the neutral Fseq playback voice "FseqTestVc" from
+fs1r-wav2syx (https://github.com/WouterVanNifterick/fs1r-wav2syx), MIT License.
+Its hardware-tested example also settled the Fseq level encoding and loop settings used in tools/fseq-word.mjs.

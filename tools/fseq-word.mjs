@@ -7,10 +7,11 @@
 //   32-byte header + 50 bytes per frame (128/256/384/512 frames)
 //   frame: pitch hi,lo | voiced freq hi x8 | voiced freq lo x8 | voiced level x8
 //          | unvoiced freq hi x8 | unvoiced freq lo x8 | unvoiced level x8
-//   Level bytes, tested on hardware (Dec 2026):
-//     voiced levels are plain (127 = loudest); written inverted, as Edisyn does, the voice is silent.
-//     unvoiced (noise) levels ARE inverted (127 = silent, 0 = loudest); written plain, every noise band
-//     plays at full level (harsh white noise).
+//   Level bytes are inverted for voiced AND unvoiced: 127 = silent, low = loud (as Edisyn writes them;
+//   confirmed by fs1r-wav2syx's hardware-tested FseqTestPerformance.syx, where the sounding track is 2-9).
+//   Loop points matter: loop start/end 0/0 (in the Fseq header and the performance) makes the FS1R play
+//   frame 0 only and hold it, which is what fooled the first level tests. Here the loop sits on the
+//   word's last (silent) frames, so it plays once and then stays quiet while the key is held.
 //   freq/pitch value = 738.662 * ln(181752 * Hz), 14 bits
 // Frame time at 100% speed is about 27.75 ms (measured on hardware by the fs1r-wav2syx project).
 import fs from "fs";
@@ -50,14 +51,17 @@ function render(word) {
   return { frames, format, nFrames, frameMs };
 }
 
-// "levels": "inverted" writes 127 - level (Edisyn's way, which the FS1R plays as silence); kept only for tests
+// "levels"/"uLevels": "raw" write plain levels instead (only for tests; the FS1R wants them inverted)
+function loopOf(word, r) { const end = r.nFrames - 1; return word.loop || [Math.max(1, end - 1), end]; }
 function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
-  // defaults are the hardware-tested ones: voiced plain, unvoiced inverted ("levels"/"uLevels" override, for tests)
-  const inv = word.levels === "inverted", uinv = (word.uLevels || "inverted") === "inverted";
+  const inv = word.levels !== "raw", uinv = (word.uLevels || word.levels) !== "raw";
   const hdr = new Array(32).fill(0);
   (word.name || "WORD").padEnd(8).slice(0, 8).split("").forEach((c, i) => hdr[i] = c.charCodeAt(0));
+  const [ls, le] = loopOf(word, r);
+  hdr[0x10] = (ls >> 7) & 127; hdr[0x11] = ls & 127;  // loop start
+  hdr[0x12] = (le >> 7) & 127; hdr[0x13] = le & 127;  // loop end
   hdr[0x14] = 0;                       // loop mode: one way
-  hdr[0x15] = 64;                      // speed adjust (default)
+  hdr[0x15] = 0;                       // speed adjust (0 as in wav2syx's tested file; frames ~27.75 ms at 100%)
   hdr[0x17] = 0;                       // formant pitch mode: pitch (the sequence's pitch is played)
   hdr[0x18] = word.note ?? 48;         // the key that plays the sequence at its own pitch
   hdr[0x19] = 63;                      // pitch tuning 0
@@ -80,7 +84,7 @@ function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
   return [0xF0, 0x43, dev & 15, 0x5E, ...head, ...data, (128 - (sum & 127)) & 127, 0xF7];
 }
 
-function performance(word, slot = 0) {
+function performance(word, slot = 0, r = render(word)) {
   const p = new Performance();
   p.name = (word.name || "WORD").slice(0, 12);
   const set = (id, part, v) => { if (p.set(id, part, v) == null && !(p.get(id, part) === v)) console.warn("could not set", id, v); };
@@ -96,7 +100,8 @@ function performance(word, slot = 0) {
   set("fseqPlayMode", 0, 1);                     // Fseq (plays by itself on key-on)
   set("fseqPitchMode", 0, 0);                    // pitch follows the sequence (transposed by the key)
   set("fseqTrigger", 0, 0);
-  set("fseqStart", 0, 0); set("fseqLoopStart", 0, 0); set("fseqLoopEnd", 0, 0);
+  const [ls, le] = loopOf(word, r);
+  set("fseqStart", 0, 0); set("fseqLoopStart", 0, ls); set("fseqLoopEnd", 0, le);
   set("fseqLevelVel", 0, 64);                    // level velocity sensitivity 0 (raw 0 = -64 can mute the sequence)
   set("fseqVelTempo", 0, 0);
   set("partVelDepth", 0, 64); set("partVelOffset", 0, 64);
@@ -111,10 +116,11 @@ if (!wordFile) { console.log("usage: node tools/fseq-word.mjs word.json [outdir]
 const word = JSON.parse(fs.readFileSync(wordFile, "utf8"));
 const r = render(word), slot = (word.slot || 1) - 1, base = (word.name || "word").trim().toLowerCase();
 fs.mkdirSync(outDir, { recursive: true });
-const both = [...fseqBulk(word, r, 0, slot), ...performance(word, slot).toBulk(0)];
+const neutral = fs.readFileSync(new URL("../words/fseq-neutral-voice.syx", import.meta.url));
+const both = [...fseqBulk(word, r, 0, slot), ...performance(word, slot, r).toBulk(0), ...(word.neutralVoice === false ? [] : neutral)];
 fs.writeFileSync(path.join(outDir, `${base}-fseq-slot${slot + 1}.syx`), Buffer.from(fseqBulk(word, r, 0, slot)));
 fs.writeFileSync(path.join(outDir, `${base}-fseq-audition.syx`), Buffer.from(fseqBulk(word, r, 0, 0, true)));
-fs.writeFileSync(path.join(outDir, `${base}-performance.syx`), Buffer.from(performance(word, slot).toBulk(0)));
+fs.writeFileSync(path.join(outDir, `${base}-performance.syx`), Buffer.from(performance(word, slot, r).toBulk(0)));
 fs.writeFileSync(path.join(outDir, `${base}-all.syx`), Buffer.from(both));
 console.log(`${word.name}: ${r.nFrames} frames of ${r.frameMs.toFixed(1)} ms = ${(r.nFrames * r.frameMs / 1000).toFixed(2)} s, format ${r.format}, slot ${slot + 1}`);
 }

@@ -14,6 +14,7 @@ const word = { name: "PATTERN", note: 48, speed: 100, keys: [
   k(0, z(AH)), k(480, z(AH)), k(520, AH), k(1480, AH), k(1520, z(AH)),
   k(1980, z(EE)), k(2020, EE), k(2980, EE), k(3020, z(EE)),
   k(3480, z(EE)), k(3520, z(EE), SH), k(3980, z(EE), SH), k(4020, z(EE)), k(4500, z(EE))] };
-const out = [...fseqBulk(word, render(word), 0, 1), ...performance(word, 1).toBulk(0)];
+const r = render(word), neutral = fs.readFileSync(new URL("../words/fseq-neutral-voice.syx", import.meta.url));
+const out = [...fseqBulk(word, r, 0, 1), ...performance(word, 1, r).toBulk(0), ...neutral];
 fs.writeFileSync(process.argv[2] || "fseq-pattern.syx", Buffer.from(out));
 console.log("wrote", process.argv[2], out.length, "bytes");
