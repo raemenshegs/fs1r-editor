@@ -165,6 +165,33 @@ aside,#center,#chat{min-height:0;display:flex;flex-direction:column;border-right
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 14px;align-items:start}
 .overview{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:stretch}
 .overview>.card{margin-bottom:0}
+.speak .card{margin-bottom:14px}
+.sp-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:0 14px;align-items:start}
+.sp-lab{display:block;font-size:12.5px;color:var(--dim);margin:6px 0 3px}
+.sp-text,.sp-ph{width:100%;box-sizing:border-box}
+.sp-ph{font-family:var(--lcdf);font-size:17px;letter-spacing:.03em}
+.sp-phrow{display:flex;gap:6px}
+.sp-warn{color:var(--warn);font-size:12.5px;margin:6px 0 0}
+.sp-help{font-size:12.5px;color:var(--dim);margin-top:8px}
+.sp-help summary{cursor:pointer}
+.sp-chips{display:flex;flex-wrap:wrap;gap:4px}
+.sp-chip{padding:3px 7px;font-family:var(--lcdf);font-size:15px;border-radius:6px;min-width:0;text-transform:none}
+.sp-chip.k-vowel{border-color:#e8a33d55}
+.sp-chip.k-pause{opacity:.6}
+.sp-chip.edited{box-shadow:inset 0 -2px 0 #e8a33d}
+.sp-chip.on{background:#e8e6df;color:#111;border-color:#e8e6df}
+.sp-sel{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.sp-selhead{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.sp-selhead button{margin-left:auto;font-size:12px;padding:2px 8px}
+.sp-sl{display:grid;grid-template-columns:96px minmax(0,1fr) 112px;align-items:center;gap:8px;font-size:13px;margin:3px 0}
+.sp-sl input[type=range]{width:100%}
+.sp-sl output{font-family:var(--lcdf);font-size:15px;color:var(--lcdtext,#9fe8c0);white-space:nowrap}
+.sp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.sp-name{width:110px;font-family:var(--lcdf);font-size:16px}
+.sp-check{display:flex;align-items:center;gap:6px;font-size:13px;margin-top:8px}
+.sp-check input{width:auto}
+.sp-tip{font-size:12px;margin:8px 0 0}
+#sp-canvas{width:100%;display:block;background:var(--lcd);border-radius:8px;touch-action:none}
 .monlist{font-size:12.5px;max-height:60vh;overflow:auto;margin-top:8px}
 .monrow{display:grid;grid-template-columns:80px minmax(0,1fr) minmax(0,1.3fr);gap:10px;padding:3px 0;border-top:1px solid var(--line)}
 .monrow code{font-family:var(--lcdf);font-size:14px;color:var(--lcdtext,#9fe8c0);overflow-wrap:anywhere}
@@ -378,7 +405,7 @@ dialog h3{font-size:20px}
   <section id="center">
     <div class="tabs">
       <div id="modes" role="group" aria-label="Mode">
-        <button data-mode="voice" class="on">voice</button><button data-mode="perform">perform</button><button data-mode="effect">effect</button><button data-mode="util">util</button>
+        <button data-mode="voice" class="on">voice</button><button data-mode="perform">perform</button><button data-mode="effect">effect</button><button data-mode="util">util</button><button data-mode="speak" title="Speech editor: make the FS1R say words">speak</button>
       </div>
       <div id="pages" role="group" aria-label="Page"></div>
     </div>

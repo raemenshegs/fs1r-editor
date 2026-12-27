@@ -11,8 +11,14 @@ const fontFace = (family, file, weight) => {
 };
 const fonts = [200, 300, 400, 500].map(w => fontFace("Jost", `jost/files/jost-latin-${w}-normal.woff2`, w))
   .concat(fontFace("VT323", "vt323/files/vt323-latin-400-normal.woff2", 400)).join("\n");
-const order = ["freqtable.js", "algorithms.js", "initvoice.js", "fxtables.js", "params.js", "perf.js", "hints.js", "voice.js", "midi.js", "ai.js", "app.js"];
+const order = ["freqtable.js", "algorithms.js", "initvoice.js", "fxtables.js", "params.js", "perf.js", "hints.js", "voice.js", "midi.js", "ai.js",
+  "speech.js", "fseq.js", "dict.js", "app.js", "speakui.js"];
 const parts = ["const KNOWLEDGE = " + JSON.stringify(read("web/knowledge/fs1r-sound-design.md")) + ";"];
+// speech editor data: the CMU Pronouncing Dictionary (packed, gzip+base64; see web/data/CMUDICT-LICENSE) and the
+// neutral Fseq voice from fs1r-wav2syx (MIT)
+parts.push("const CMUDICT_B64 = " + JSON.stringify(read("web/data/cmudict.gz.b64").trim()) + ";");
+parts.push("const CMUDICT_CODES = " + read("web/data/cmudict-codes.json").trim() + ";");
+parts.push("const NEUTRAL_VOICE_B64 = " + JSON.stringify(fs.readFileSync(new URL("words/fseq-neutral-voice.syx", root)).toString("base64")) + ";");
 for (const f of order) {
   const s = read("web/js/" + f).replace(/^import .*?;\s*$/gm, "").replace(/^export\s+/gm, "");
   parts.push(`// ===== ${f} =====\n` + s);

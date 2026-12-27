@@ -18,3 +18,6 @@ and the Yamaha FS1R manuals.
 words/fseq-neutral-voice.syx is the neutral Fseq playback voice "FseqTestVc" from
 fs1r-wav2syx (https://github.com/WouterVanNifterick/fs1r-wav2syx), MIT License.
 Its hardware-tested example also settled the Fseq level encoding and loop settings used in tools/fseq-word.mjs.
+
+web/data/cmudict.gz.b64 is packed from the CMU Pronouncing Dictionary (cmudict, https://github.com/cmusphinx/cmudict),
+Copyright (C) 1993-2015 Carnegie Mellon University, used under its BSD-style licence (web/data/CMUDICT-LICENSE).

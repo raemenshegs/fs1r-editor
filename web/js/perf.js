@@ -280,6 +280,12 @@ export class Performance {
     if (p.scope === "part") return { hh: 0x30 + part, mm: 0, ll: p.off, value: sent };
     return { hh: 0x10, mm: p.off >> 7, ll: p.off & 127, value: sent };
   }
+  // set a value and always return its parameter change, even when the stored value was already right
+  // (for settings the FS1R must have, whatever the editor's copy says)
+  force(id, part, v) {
+    const p = this.param(id), other = v > (p.min ?? 0) ? v - 1 : v + 1;
+    this.set(id, part, other); return this.set(id, part, v);
+  }
   show(id, part = 0) { const p = this.param(id); return fmtVal(p, this.get(id, part)); }
   // Changing an effect type resets its parameters to that effect's defaults, like the hardware
   applyFxDefaults(kind) { const out = []; for (const p of fxParams(this, kind)) if (p.init !== undefined) { const c = this.set(p.id, 0, p.init); if (c) out.push(c); } return out; }

@@ -42,6 +42,7 @@ const MODES = {
   perform: { label: "perform", pages: [["parts", "parts"], ["controllers", "controllers"], ["fseq", "common · fseq"]] },
   effect: { label: "effect", pages: [["reverb", "reverb"], ["variation", "variation"], ["insertion", "insertion"], ["eq", "eq"]] },
   util: { label: "util", pages: [["system", "system"], ["monitor", "midi monitor"]] },
+  speak: { label: "speak", pages: [["speak", "speech editor"]] },
 };
 const modeOf = tab => Object.keys(MODES).find(m => MODES[m].pages.some(p => p[0] === tab)) || "voice";
 const midi = new FS1RMidi();
@@ -851,7 +852,7 @@ function renderEditor() {
   $$("#modes button").forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   $("#pages").replaceChildren(...MODES[mode].pages.map(([id, label]) => h("button", { class: id === S.tab ? "on" : "", onclick: () => { S.tab = id; renderEditor(); } }, label)));
   const body = { overview: renderOverview, operator: renderOperator, common: renderCommon, knobs: renderKnobs, parts: renderParts, controllers: renderControllers, fseq: renderFseq,
-    reverb: () => renderFx(0), variation: () => renderFx(1), insertion: () => renderFx(2), eq: renderEq, system: renderSystem, monitor: renderMonitor }[S.tab]();
+    reverb: () => renderFx(0), variation: () => renderFx(1), insertion: () => renderFx(2), eq: renderEq, system: renderSystem, monitor: renderMonitor, speak: renderSpeak }[S.tab]();
   const scroll = ed.scrollTop; ed.replaceChildren(body); ed.scrollTop = scroll;
   const what = mode === "voice" ? "voice" : mode === "util" ? "system" : "performance";
   $("#fetch").textContent = "fetch " + (what === "performance" ? "perf" : what); $("#send").textContent = "send " + (what === "performance" ? "perf" : what);
@@ -954,7 +955,7 @@ async function loadLibrary() {
 function saveLib() { libDB.put("library", S.library).catch(() => status("Couldn't save the library (storage full or blocked).", "err")); }
 function loadLib(i) {
   const it = S.library[i], k = it.kind || "voice";
-  if (k === "fseq") return writeFseq(it);
+  if (k === "fseq") return it.speech ? openSpeech(it.speech) : writeFseq(it);
   pushUndo(); S.selectedLib = i;
   const send = midi.ready && S.autoSend;
   if (k === "perf") {
