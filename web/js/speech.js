@@ -12,7 +12,8 @@ const V4 = 3400; // default F4
 const VOWELS = {
   AA: [730, 1090, 2440], AE: [660, 1720, 2410], AH: [640, 1190, 2390], AO: [570, 840, 2410],
   EH: [530, 1840, 2480], ER: [490, 1350, 1690], IH: [390, 1990, 2550], IY: [270, 2290, 3010],
-  UH: [440, 1020, 2240], UW: [300, 870, 2240], AX: [500, 1500, 2500],
+  UH: [440, 1020, 2240], UW: [300, 870, 2240],
+  AX: [560, 1250, 2450], // unstressed "uh" (schwa): a high F2 (~1500) drifts toward "ih", so keep it low
 };
 const DIPH = { AY: ["AA", "IH"], EY: ["EH", "IY"], OW: ["AO", "UH"], AW: ["AA", "UH"], OY: ["AO", "IY"] };
 // stops: place, voiced, burst spectrum (unvoiced formants), F2 locus
@@ -45,25 +46,34 @@ const VLEV = [124, 114, 100, 84];
 const isVowel = p => !!(VOWELS[p.base] || DIPH[p.base]);
 const z4 = f => f.map(x => [x, 0]);
 
-function parse(text) {
-  return String(text).trim().toUpperCase().split(/[\s,]+/).filter(Boolean).map(t => {
-    if (t === "_" || t === "|" || t === ".") return { base: "_" };
+export function parse(text) {
+  return String(text).trim().toUpperCase().split(/[\s,]+/).filter(Boolean).map((t, src) => {
+    if (t === "_" || t === "|" || t === ".") return { base: "_", src, label: "_" };
     const m = t.match(/^([A-Z]+)([012])?$/); if (!m) throw new Error(`not a phoneme: ${t}`);
     let base = m[1]; if (base === "AH" && m[2] === "0") base = "AX"; // unstressed AH = schwa
     if (!(VOWELS[base] || DIPH[base] || STOPS[base] || FRIC[base] || NASAL[base] || LIQUID[base] || base === "CH" || base === "JH"))
       throw new Error(`unknown phoneme: ${t}`);
-    return { base, stress: m[2] == null ? null : +m[2] };
-  }).flatMap(p => p.base === "CH" ? [{ base: "T" }, { base: "SH", affricate: true }] : p.base === "JH" ? [{ base: "D" }, { base: "ZH", affricate: true }] : [p]);
+    return { base, stress: m[2] == null ? null : +m[2], src, label: t };
+  }).flatMap(p => p.base === "CH" ? [{ base: "T", src: p.src, label: p.label }, { base: "SH", affricate: true, src: p.src, label: p.label }]
+    : p.base === "JH" ? [{ base: "D", src: p.src, label: p.label }, { base: "ZH", affricate: true, src: p.src, label: p.label }] : [p]);
 }
 function vowelFormants(base, which = 0) {
   const f = VOWELS[base] || VOWELS[DIPH[base][which]];
   return [...f, V4];
 }
-function voiced(f, k = 1) { return f.map((hz, i) => [hz, Math.round(VLEV[i] * k)]); }
+let LVL = 1; // per-sound level multiplier while building
+function voiced(f, k = 1) { return f.map((hz, i) => [hz, Math.min(127, Math.round(VLEV[i] * k * LVL))]); }
 
-// Build keyframes. opts: { f0: base pitch Hz, rate: speaking-rate factor (1 = normal) }
-export function phonemesToKeys(text, opts = {}) {
-  const ph = parse(text), base = opts.f0 || 120, rate = opts.rate || 1, D = ms => ms / rate;
+export function phonemesToKeys(text, opts = {}) { return phonemesToFseq(text, opts).keys; }
+
+// Build keyframes and the time span of each sound.
+// opts: { f0: base pitch Hz, rate: speaking-rate factor (1 = normal), depth: formant scale (<1 deeper, >1 smaller voice),
+//         edits: { [sound index]: { len, stress, f: [m1..m4], lvl, pitch } } }   (index = position in the phoneme text)
+export function phonemesToFseq(text, opts = {}) {
+  const ph = parse(text), base = opts.f0 || 120, rate = opts.rate || 1, depth = opts.depth || 1, edits = opts.edits || {};
+  for (const p of ph) { const e = edits[p.src]; if (e && e.stress != null && p.stress != null) p.stress = e.stress; }
+  let LEN = 1; const D = ms => ms * LEN / rate;
+  const segs = [];
   const keys = []; let t = 0;
   const lastV = { f: vowelFormants("AX") };          // formants carried through silences
   // a silent noise band keeps its last frequency, so fading noise doesn't sweep
@@ -83,25 +93,35 @@ export function phonemesToKeys(text, opts = {}) {
   let f0 = base;
   push(0, z4(lastV.f), null, f0); t = D(40); push(t, z4(lastV.f), null, f0);
 
+  const FM = [1, 1, 1, 1]; // per-sound formant multipliers while building
+  const scaleF = f => f.map((hz, k) => hz * depth * FM[k]);
   for (let i = 0; i < ph.length; i++) {
-    const p = ph[i], prev = ph[i - 1], next = ph[i + 1];
-    const nextV = next && isVowel(next) ? vowelFormants(next.base, 0) : null;
+    const p = ph[i], prev = ph[i - 1], next = ph[i + 1], e = edits[p.src] || {};
+    LEN = e.len || 1; LVL = e.lvl ?? 1; for (let k = 0; k < 4; k++) FM[k] = e.f?.[k] || 1;
+    const PM = e.pitch || 1, segStart = t, keyStart = keys.length;
+    const done = () => {
+      for (let k = keyStart; k < keys.length; k++) keys[k].f0 *= PM;
+      const last = segs[segs.length - 1];
+      if (last && last.src === p.src) last.end = t; else segs.push({ src: p.src, label: p.label, start: segStart, end: t, kind: p.base === "_" ? "pause" : isVowel(p) ? "vowel" : "cons" });
+    };
+    const nE = next ? edits[next.src] || {} : {};
+    const nextV = next && isVowel(next) ? vowelFormants(next.base, 0).map((hz, k) => hz * depth * (nE.f?.[k] || 1)) : null;
     const wordStart = !prev || prev.base === "_";
 
     if (p.base === "_") {                       // pause: fade quickly, hold silence
-      push(t + D(25), z4(lastV.f), null, f0); t += D(190); f0 = base; push(t, z4(lastV.f), null, f0); continue;
+      push(t + D(25), z4(lastV.f), null, f0); t += D(190); f0 = base; push(t, z4(lastV.f), null, f0); done(); continue;
     }
     if (isVowel(p)) {
       const diph = !!DIPH[p.base], final = phraseFinal(i);
       let d = D(diph ? 210 : p.stress === 1 ? 160 : p.stress === 2 ? 120 : 85) + (final ? D(50) : 0);
-      const A = vowelFormants(p.base, 0), B = diph ? vowelFormants(p.base, 1) : A;
+      const A = scaleF(vowelFormants(p.base, 0)), B = diph ? scaleF(vowelFormants(p.base, 1)) : A;
       const s = t, e = t + d;
       push(s + Math.min(D(40), d * 0.3), voiced(A), null, (f0 = pitchFor(i, 0.15)));
       if (diph) push(s + d * 0.35, voiced(A), null, (f0 = pitchFor(i, 0.4)));
       push(e - Math.min(D(30), d * 0.2), voiced(B, final && !next ? 0.85 : 1), null, (f0 = pitchFor(i, 0.85)));
       if (!next || next.base === "_") { push(e + D(60), z4(B), null, (f0 = pitchFor(i, 1))); t = e + D(60); }
       else t = e;
-      lastV.f = B; continue;
+      lastV.f = B; done(); continue;
     }
     if (STOPS[p.base]) {
       const st = STOPS[p.base], loc = LOCUS[st.place];
@@ -115,7 +135,7 @@ export function phonemesToKeys(text, opts = {}) {
       t += closure;
       push(t - 1, st.voiced ? [[200, 70], ...z4(toward(nextV || lastV.f)).slice(1)] : z4(toward(nextV || lastV.f)), null, f0);
       // burst: short; labial soft and low
-      const burst = BURST[st.place].map(([hz, l]) => [hz, Math.round(l * (wordStart ? 1 : 0.85))]);
+      const burst = BURST[st.place].map(([hz, l]) => [hz * depth, Math.min(127, Math.round(l * (wordStart ? 1 : 0.85) * LVL))]);
       const burstMs = Math.max(15, D(st.place === "lab" ? 10 : 14)); // never shorter than one Fseq frame
       push(t, z4(toward(nextV || lastV.f)), burst, f0);
       push(t + burstMs - 1, z4(toward(nextV || lastV.f)), burst, f0);
@@ -130,31 +150,34 @@ export function phonemesToKeys(text, opts = {}) {
       }
       // voicing onset at the locus, then the vowel's own keyframe completes the transition
       push(t, voiced(toward(target), 0.6), asp ? target.map((hz, k) => [hz, [20, 26, 24, 18][k]]) : null, f0);
-      lastV.f = toward(target); continue;
+      lastV.f = toward(target); done(); continue;
     }
     if (FRIC[p.base]) {
       const fr = FRIC[p.base], d = D(p.affricate ? 70 : 105);
-      const shape = fr.u || (nextV || lastV.f).map((hz, k) => [hz, [56, 66, 62, 50][k]]);
+      const shape = (fr.u || (nextV || lastV.f).map((hz, k) => [hz, [56, 66, 62, 50][k]])).map(([hz, l]) => [hz * (fr.u ? depth * FM[0] : 1), Math.min(127, Math.round(l * LVL))]);
       const vbar = fr.voiced ? [[220, 80], ...z4(lastV.f).slice(1)] : z4(lastV.f);
       push(t + D(15), vbar, shape, f0); push(t + d - D(15), vbar, shape, f0);
-      t += d; push(t, vbar, null, f0); continue;
+      t += d; push(t, vbar, null, f0); done(); continue;
     }
     if (NASAL[p.base]) {
-      const f = [...NASAL[p.base], V4], d = D(75);
-      push(t + D(12), [[f[0], 112], [f[1], 70], [f[2], 64], [f[3], 50]], null, f0);
-      push(t + d - D(12), [[f[0], 112], [f[1], 70], [f[2], 64], [f[3], 50]], null, f0);
-      t += d; lastV.f = f; continue;
+      const f = scaleF([...NASAL[p.base], V4]), d = D(75);
+      const nl = [112, 70, 64, 50].map(l => Math.min(127, Math.round(l * LVL)));
+      push(t + D(12), f.map((hz, k) => [hz, nl[k]]), null, f0);
+      push(t + d - D(12), f.map((hz, k) => [hz, nl[k]]), null, f0);
+      t += d; lastV.f = f; done(); continue;
     }
     if (LIQUID[p.base]) {
-      const f = [...LIQUID[p.base], V4]; if (p.base === "L" && wordStart) f[1] = 1300; // clear initial l
+      const f0s = [...LIQUID[p.base], V4]; if (p.base === "L" && wordStart) f0s[1] = 1300; // clear initial l
+      const f = scaleF(f0s);
       const d = D(p.base === "W" || p.base === "Y" ? 60 : 75), lv = [114, 96, 82, 66];
-      push(t + d * 0.35, f.map((hz, k) => [hz, lv[k]]), null, f0);
-      push(t + d * 0.7, f.map((hz, k) => [hz, lv[k]]), null, f0);
-      t += d; lastV.f = f; continue;
+      push(t + d * 0.35, f.map((hz, k) => [hz, Math.min(127, Math.round(lv[k] * LVL))]), null, f0);
+      push(t + d * 0.7, f.map((hz, k) => [hz, Math.min(127, Math.round(lv[k] * LVL))]), null, f0);
+      t += d; lastV.f = f; done(); continue;
     }
   }
+  LEN = 1; LVL = 1;
   push(t + D(40), z4(lastV.f), null, f0); push(t + D(80), z4(lastV.f), null, f0);
-  return keys;
+  return { keys, segs, sounds: ph };
 }
 
 export const PHONEME_HELP = "Vowels (add 1 = stressed, 0 = unstressed): AA father, AE cat, AH cut, AO law, AW cow, AY my, EH bed, ER her, EY say, IH sit, IY see, OW go, OY boy, UH book, UW blue. Consonants: P B T D K G, F V TH DH S Z SH ZH CH JH HH, M N NG, L R W Y. Pause: _";
