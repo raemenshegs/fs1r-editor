@@ -46,7 +46,10 @@ function render(word) {
   return { frames, format, nFrames, frameMs };
 }
 
+// Edisyn stores levels inverted (127 = silent), on Thor Zollinger's word; "levels": "raw" in the word file
+// writes them the other way round, to test which one the FS1R actually uses.
 function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
+  const inv = word.levels !== "raw";
   const hdr = new Array(32).fill(0);
   (word.name || "WORD").padEnd(8).slice(0, 8).split("").forEach((c, i) => hdr[i] = c.charCodeAt(0));
   hdr[0x14] = 0;                       // loop mode: one way
@@ -63,8 +66,8 @@ function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
     for (let n = 0; n < 8; n++) {
       const vf = hzToInt(f.v[n][0]), uf = hzToInt(f.u[n][0]);
       const vl = f.silent ? 0 : clamp(Math.round(f.v[n][1]), 0, 127), ul = f.silent ? 0 : clamp(Math.round(f.u[n][1]), 0, 127);
-      fr[2 + n] = (vf >> 7) & 127; fr[10 + n] = vf & 127; fr[18 + n] = 127 - vl;
-      fr[26 + n] = (uf >> 7) & 127; fr[34 + n] = uf & 127; fr[42 + n] = 127 - ul;
+      fr[2 + n] = (vf >> 7) & 127; fr[10 + n] = vf & 127; fr[18 + n] = inv ? 127 - vl : vl;
+      fr[26 + n] = (uf >> 7) & 127; fr[34 + n] = uf & 127; fr[42 + n] = inv ? 127 - ul : ul;
     }
     data.push(...fr);
   }
@@ -96,6 +99,9 @@ function performance(word, slot = 0) {
   return p;
 }
 
+export { render, fseqBulk, performance };
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) main();
+function main() {
 const [, , wordFile, outDir = "."] = process.argv;
 if (!wordFile) { console.log("usage: node tools/fseq-word.mjs word.json [outdir]"); process.exit(1); }
 const word = JSON.parse(fs.readFileSync(wordFile, "utf8"));
@@ -107,3 +113,4 @@ fs.writeFileSync(path.join(outDir, `${base}-fseq-audition.syx`), Buffer.from(fse
 fs.writeFileSync(path.join(outDir, `${base}-performance.syx`), Buffer.from(performance(word, slot).toBulk(0)));
 fs.writeFileSync(path.join(outDir, `${base}-all.syx`), Buffer.from(both));
 console.log(`${word.name}: ${r.nFrames} frames of ${r.frameMs.toFixed(1)} ms = ${(r.nFrames * r.frameMs / 1000).toFixed(2)} s, format ${r.format}, slot ${slot + 1}`);
+}
