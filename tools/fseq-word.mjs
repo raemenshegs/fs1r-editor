@@ -90,6 +90,9 @@ function performance(word, slot = 0) {
   set("fseqPitchMode", 0, 0);                    // pitch follows the sequence (transposed by the key)
   set("fseqTrigger", 0, 0);
   set("fseqStart", 0, 0); set("fseqLoopStart", 0, 0); set("fseqLoopEnd", 0, 0);
+  set("fseqLevelVel", 0, 64);                    // level velocity sensitivity 0 (raw 0 = -64 can mute the sequence)
+  set("fseqVelTempo", 0, 0);
+  set("partVelDepth", 0, 64); set("partVelOffset", 0, 64);
   return p;
 }
 
