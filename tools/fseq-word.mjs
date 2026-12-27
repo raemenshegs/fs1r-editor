@@ -7,8 +7,10 @@
 //   32-byte header + 50 bytes per frame (128/256/384/512 frames)
 //   frame: pitch hi,lo | voiced freq hi x8 | voiced freq lo x8 | voiced level x8
 //          | unvoiced freq hi x8 | unvoiced freq lo x8 | unvoiced level x8
-//   levels are plain 0-127, 127 = loudest. Tested on hardware (Dec 2026): Edisyn writes them inverted
-//   (127 - level, "Thor says"), and an Fseq written that way is silent.
+//   Level bytes, tested on hardware (Dec 2026):
+//     voiced levels are plain (127 = loudest); written inverted, as Edisyn does, the voice is silent.
+//     unvoiced (noise) levels ARE inverted (127 = silent, 0 = loudest); written plain, every noise band
+//     plays at full level (harsh white noise).
 //   freq/pitch value = 738.662 * ln(181752 * Hz), 14 bits
 // Frame time at 100% speed is about 27.75 ms (measured on hardware by the fs1r-wav2syx project).
 import fs from "fs";
@@ -50,8 +52,8 @@ function render(word) {
 
 // "levels": "inverted" writes 127 - level (Edisyn's way, which the FS1R plays as silence); kept only for tests
 function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
-  // voiced and unvoiced level bytes may not run the same way; each can be set separately for tests
-  const inv = word.levels === "inverted", uinv = (word.uLevels || (inv ? "inverted" : "raw")) === "inverted";
+  // defaults are the hardware-tested ones: voiced plain, unvoiced inverted ("levels"/"uLevels" override, for tests)
+  const inv = word.levels === "inverted", uinv = (word.uLevels || "inverted") === "inverted";
   const hdr = new Array(32).fill(0);
   (word.name || "WORD").padEnd(8).slice(0, 8).split("").forEach((c, i) => hdr[i] = c.charCodeAt(0));
   hdr[0x14] = 0;                       // loop mode: one way
