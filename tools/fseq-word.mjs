@@ -50,7 +50,8 @@ function render(word) {
 
 // "levels": "inverted" writes 127 - level (Edisyn's way, which the FS1R plays as silence); kept only for tests
 function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
-  const inv = word.levels === "inverted";
+  // voiced and unvoiced level bytes may not run the same way; each can be set separately for tests
+  const inv = word.levels === "inverted", uinv = (word.uLevels || (inv ? "inverted" : "raw")) === "inverted";
   const hdr = new Array(32).fill(0);
   (word.name || "WORD").padEnd(8).slice(0, 8).split("").forEach((c, i) => hdr[i] = c.charCodeAt(0));
   hdr[0x14] = 0;                       // loop mode: one way
@@ -68,7 +69,7 @@ function fseqBulk(word, r, dev = 0, slot = 0, current = false) {
       const vf = hzToInt(f.v[n][0]), uf = hzToInt(f.u[n][0]);
       const vl = f.silent ? 0 : clamp(Math.round(f.v[n][1]), 0, 127), ul = f.silent ? 0 : clamp(Math.round(f.u[n][1]), 0, 127);
       fr[2 + n] = (vf >> 7) & 127; fr[10 + n] = vf & 127; fr[18 + n] = inv ? 127 - vl : vl;
-      fr[26 + n] = (uf >> 7) & 127; fr[34 + n] = uf & 127; fr[42 + n] = inv ? 127 - ul : ul;
+      fr[26 + n] = (uf >> 7) & 127; fr[34 + n] = uf & 127; fr[42 + n] = uinv ? 127 - ul : ul;
     }
     data.push(...fr);
   }
