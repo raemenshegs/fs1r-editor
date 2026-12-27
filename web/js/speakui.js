@@ -211,11 +211,11 @@ function speakPerfBulk(word, r, slot) {
   return p;
 }
 function neutralVoiceBulk() { const m = Array.from(unb64(NEUTRAL_VOICE_B64)); m[2] = midi.deviceId; m[6] = 0x40; return m; }
-// Sending order matters:
+// Sending order matters, and it's the order the library's restore uses (known to work on the FS1R):
 // 1. the Fseq bulk (~6 KB, about 2 s over MIDI), then a pause so the FS1R can store it;
-// 2. point the performance at a preset Fseq and back, so the FS1R reloads the slot (re-sending the same
-//    Fseq number changes nothing, and it keeps playing the copy it loaded before);
-// 3. every Fseq setting, then the neutral voice.
+// 2. the whole performance as one bulk (the editor's performance with the Fseq settings applied). Single
+//    parameter changes don't make the FS1R load a new or rewritten Fseq; a performance bulk does;
+// 3. the neutral voice for part 1.
 async function speakSend() {
   if (!midi.ready) return status("Connect MIDI to send to the FS1R.", "err");
   if (S.speakBusy) return;
@@ -230,13 +230,12 @@ async function speakSend() {
     midi.lastLocal = Date.now(); midi.send(bulk);
     await wait(bulk.length / 3.1 + 500);                 // MIDI carries ~3.1 bytes per ms
     pushUndo();
-    midi.sendChange(S.perf.force("fseqBank", 0, 1));     // preset bank for a moment...
-    await wait(150);
-    for (const [id, part, v] of fseqPerfSettings(R.word, slot, R.r)) midi.sendChange(S.perf.force(id, part, v)); // ...then back to Int, slot, settings
-    savePerf();
-    await wait(400);
+    S.perf = speakPerfBulk(R.word, R.r, slot); savePerf();
+    const pb = S.perf.toBulk(midi.deviceId);
+    midi.send(pb);
+    await wait(pb.length / 3.1 + 400);
     if (sp.neutral) midi.send(neutralVoiceBulk());
-    status(`Sent "${R.word.name}" to internal Fseq ${sp.slot} and set the performance to play it on part 1${sp.neutral ? " with the neutral speech voice" : ""}. Hold C2 to hear it.`, "ok");
+    status(`Sent "${R.word.name}" to internal Fseq ${sp.slot}, then the performance (set to play it on part 1)${sp.neutral ? " and the neutral speech voice" : ""}. Hold C2 to hear it.`, "ok");
   } finally {
     S.speakBusy = false; if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = "send to fs1r"; }
   }
