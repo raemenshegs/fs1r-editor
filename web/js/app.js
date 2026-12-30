@@ -688,6 +688,7 @@ async function loadPartVoice(p) {
     try { const m = await midi.requestPartVoice(p); if (midi.part !== p || ticket !== S.partLoad) return; pushUndo(); S.voice = Voice.fromBulk(m); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}". Changes go to part ${p + 1}.`, "ok"); return; }
     catch (e) { if (ticket !== S.partLoad) return; status(`Couldn't load part ${p + 1}'s voice (${e.message}). The editor still holds the previous voice; edits now go to part ${p + 1}.`, "err"); return; }
   }
+  if (S.perfParts?.[p]) { pushUndo(); S.voice = new Voice(unb64(S.perfParts[p])); afterLoad(false); return status(`Editing part ${p + 1}: "${S.voice.name}" (the voice saved with this performance).`, "ok"); }
   const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
   if (r.i != null) { pushUndo(); S.voice = new Voice(unb64(S.library[r.i].data)); afterLoad(false); status(`Editing part ${p + 1}: "${S.voice.name}" (library copy; connect MIDI to edit the FS1R's own).`, "ok"); }
   else status(`Part ${p + 1} selected. Connect MIDI to load its voice.`);
@@ -721,6 +722,7 @@ function refreshVoiceNames() {
   $$("[data-vname]").forEach(el => el.replaceWith(partVoiceName(+el.dataset.vname)));
 }
 function partVoiceChanged(p) {
+  if (S.perfParts) delete S.perfParts[p]; // the part now points at a bank/number voice instead
   queueMicrotask(refreshVoiceNames);
   if (p !== midi.part) return;
   // knob drags send many numbers; load the voice once the value settles
@@ -892,7 +894,8 @@ function voiceNameFor(bank, num) {
   return { name: it.name, hint: bank === 1 ? "Internal voice, as last fetched (it may have changed on the FS1R since)" : `Preset ${b}${num + 1}` + (it.notes ? " · " + it.notes : ""), stale: bank === 1, i: S.library.indexOf(it) };
 }
 function partVoiceName(p) {
-  const r = voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
+  const own = S.perfParts?.[p] && new Voice(unb64(S.perfParts[p]));
+  const r = own ? { name: own.name, hint: "Voice saved with this performance (sent to the part's edit buffer)" } : voiceNameFor(S.perf.get("partBank", p), S.perf.get("partProgram", p));
   return h("span", { class: "vname" + (r.stale ? " stale" : ""), title: r.hint || "", "data-vname": p }, r.name + (r.stale ? "*" : ""));
 }
 function deleteShown() {
@@ -960,9 +963,18 @@ function loadLib(i) {
   const send = midi.ready && S.autoSend;
   if (k === "perf") {
     S.perf = new Performance(unb64(it.data)); savePerf();
-    if (send) midi.sendPerformance(S.perf);
+    S.perfParts = { ...(it.parts || {}) }; // voices that came with this performance, by part
+    const own = Object.keys(S.perfParts).map(Number);
+    if (send) {
+      midi.sendPerformance(S.perf);
+      // the part voices go after the performance (which resets the part edit buffers to the bank/number slots)
+      setTimeout(() => own.forEach(p => midi.send(new Voice(unb64(S.perfParts[p])).toBulk(midi.deviceId, 0x40 + p, 0, 0))), 400);
+    }
     if (modeOf(S.tab) === "voice") goMode("perform"); else renderEditor();
-    status(`Loaded performance "${S.perf.name}"${send ? " and sent it to the FS1R" : ""}. Its parts play the voices stored at those bank/number slots on the FS1R.`, "ok");
+    // keep the voice editor in step: it now holds the selected part's voice
+    if (S.perfParts[midi.part]) { S.voice = new Voice(unb64(S.perfParts[midi.part])); afterLoad(false); }
+    else setTimeout(() => loadPartVoice(midi.part), send ? 900 : 0);
+    status(`Loaded performance "${S.perf.name}"${send ? " and sent it to the FS1R" : ""}.` + (own.length ? ` It brings its own voice${own.length > 1 ? "s" : ""} for part ${own.map(p => p + 1).join(" & ")}.` : " Its parts play the voices stored at those bank/number slots on the FS1R."), "ok");
   } else {
     S.voice = new Voice(unb64(it.data)); if (it.name) S.voice.name = it.name; afterLoad();
     status(`Loaded "${S.voice.name}"${send ? ` and sent it to part ${midi.part + 1}` : ""}.`, "ok");
@@ -985,15 +997,18 @@ function addToLib(voice, extra = {}) { S.library.unshift(libItem("voice", voice.
 const fseqName = msg => String.fromCharCode(...Array.from(msg.slice(9, 17)).map(c => (c >= 32 && c < 127 ? c : 32))).trim() || "Fseq";
 // Pull every FS1R voice, performance and Fseq bulk out of a .syx file
 function parseSyx(bytes) {
-  const out = [];
+  const out = []; let perf = null; // part edit-buffer voices (0x40-0x43) right after a performance belong to it
   for (let i = 0; i < bytes.length; i++) {
     if (bytes[i] !== 0xF0) continue;
     let j = i + 1; while (j < bytes.length && bytes[j] !== 0xF7) j++;
     const m = bytes.slice(i, j + 1); i = j;
     if (m[1] !== 0x43 || (m[2] & 0xF0) !== 0 || m[3] !== 0x5E) continue;
     const a = m[6];
-    if (((a >= 0x40 && a <= 0x43) || a === 0x51) && m.length >= 9 + VOICE_BYTES + 2) { const v = Voice.fromBulk(m); out.push(libItem("voice", v.name, v.d, { category: v.get("category") })); }
-    else if ((a === 0x10 || a === 0x11) && m.length >= 9 + PERF_BYTES + 2) { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); out.push(libItem("perf", p.name, p.d, { category: p.get("pCategory") })); }
+    if (((a >= 0x40 && a <= 0x43) || a === 0x51) && m.length >= 9 + VOICE_BYTES + 2) {
+      const v = Voice.fromBulk(m); out.push(libItem("voice", v.name, v.d, { category: v.get("category") }));
+      if (a <= 0x43 && perf) (perf.parts ||= {})[a - 0x40] = b64(v.d); else perf = null;
+    }
+    else if ((a === 0x10 || a === 0x11) && m.length >= 9 + PERF_BYTES + 2) { const p = new Performance(m.slice(9, 9 + PERF_BYTES)); out.push(perf = libItem("perf", p.name, p.d, { category: p.get("pCategory") })); }
     else if (a === 0x60 || a === 0x61) out.push(libItem("fseq", fseqName(m), m));
   }
   return out;
