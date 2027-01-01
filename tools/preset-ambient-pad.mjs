@@ -71,7 +71,7 @@ for (const [part, pan, det] of [[0, 30, 64 - 6], [1, 98, 64 + 6]]) {
 const fx = (kind, typeId, type, sets) => { P(typeId, 0, type); p.applyFxDefaults(kind); for (const [label, raw] of Object.entries(sets)) { const q = fxParams(p, kind).find(q => q.label === label); if (!q) throw new Error("no fx param " + label); P(q.id, 0, raw); } };
 fx(2, "insType", 30, { "Drive": 34, "EQ LowGain": 8, "EQ MidGain": 14, "LPF Cutoff": 18, "Output Level": 74, "Dry/Wet": 54 });   // Overdrive, gentle
 fx(0, "revType", 2, { "Reverb Time": 44, "LPF Cutoff": 20, "HPF Cutoff": 14, "High Damp": 10 });                               // long, bright Hall2
-P("varType", 0, 0); P("revReturn", 0, 104); P("insLevel", 0, 100); P("insToRev", 0, 0);
+P("varType", 0, 0); P("revReturn", 0, 104); P("insLevel", 0, 100); P("insToRev", 0, 112); P("insToVar", 0, 0); // with Insertion on, the parts reach the reverb through the insertion's sends
 P("eqLowShape", 0, 0); P("eqLowFreq", 0, 16); P("eqLowGain", 0, 0x34);   // low shelf -12 dB at 125 Hz
 
 const out = [...p.toBulk(0), ...v.toBulk(0, 0x40, 0, 0), ...v.toBulk(0, 0x41, 0, 0)];
